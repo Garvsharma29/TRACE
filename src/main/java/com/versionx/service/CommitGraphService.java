@@ -8,10 +8,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.Set;
 
 @Service
@@ -53,11 +55,61 @@ public class CommitGraphService {
     @Transactional(readOnly = true)
     public List<VersionCommit> reachableCommits(String headCommitId, Long projectId) {
         if (headCommitId == null) return List.of();
-        Map<String, VersionCommit> commits = commitsById(projectId);
-        Set<String> reachable = ancestorDistances(headCommitId, commits).keySet();
-        return commitRepository.findAllByProjectIdOrderByCreatedAtDesc(projectId).stream()
-                .filter(commit -> reachable.contains(commit.getCommitId()))
-                .toList();
+        return reachableCommitsFromHeads(List.of(headCommitId), projectId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<VersionCommit> reachableCommitsFromHeads(Collection<String> headCommitIds, Long projectId) {
+        if (headCommitIds.isEmpty()) return List.of();
+        List<VersionCommit> projectCommits = commitRepository.findAllByProjectId(projectId);
+        Map<String, VersionCommit> commits = new HashMap<>();
+        for (VersionCommit commit : projectCommits) commits.put(commit.getCommitId(), commit);
+        Set<String> reachable = new HashSet<>();
+        for (String headCommitId : headCommitIds) {
+            if (headCommitId != null) {
+                reachable.addAll(ancestorDistances(headCommitId, commits).keySet());
+            }
+        }
+
+        Map<String, Integer> childCounts = new HashMap<>();
+        for (String id : reachable) childCounts.put(id, 0);
+        for (String id : reachable) {
+            VersionCommit commit = commits.get(id);
+            if (commit.getFirstParent() != null && reachable.contains(commit.getFirstParent().getCommitId())) {
+                childCounts.compute(commit.getFirstParent().getCommitId(), (ignored, count) -> count + 1);
+            }
+            if (commit.getSecondParent() != null && reachable.contains(commit.getSecondParent().getCommitId())) {
+                childCounts.compute(commit.getSecondParent().getCommitId(), (ignored, count) -> count + 1);
+            }
+        }
+
+        Comparator<VersionCommit> newestFirst = Comparator
+                .comparing(VersionCommit::getCreatedAt, Comparator.reverseOrder())
+                .thenComparing(VersionCommit::getCommitId);
+        PriorityQueue<VersionCommit> ready = new PriorityQueue<>(newestFirst);
+        for (String id : reachable) {
+            if (childCounts.get(id) == 0) ready.add(commits.get(id));
+        }
+
+        List<VersionCommit> ordered = new ArrayList<>(reachable.size());
+        while (!ready.isEmpty()) {
+            VersionCommit commit = ready.remove();
+            ordered.add(commit);
+            VersionCommit[] parents = {commit.getFirstParent(), commit.getSecondParent()};
+            for (VersionCommit parent : parents) {
+                if (parent == null || !reachable.contains(parent.getCommitId())) continue;
+                int remainingChildren = childCounts.compute(parent.getCommitId(),
+                        (ignored, count) -> count - 1);
+                if (remainingChildren == 0) ready.add(parent);
+            }
+        }
+        if (ordered.size() != reachable.size()) {
+            return projectCommits.stream()
+                    .filter(commit -> reachable.contains(commit.getCommitId()))
+                    .sorted(newestFirst)
+                    .toList();
+        }
+        return List.copyOf(ordered);
     }
 
     private Map<String, VersionCommit> commitsById(Long projectId) {

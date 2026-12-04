@@ -208,8 +208,11 @@
                         <label class="field-label" for="commit-message">Commit message</label>
                         <textarea id="commit-message" class="commit-input" maxlength="500"
                                   placeholder="Describe what changed…" rows="3"></textarea>
+                        <label class="field-label author-field-label" for="commit-author">Author <span>optional</span></label>
+                        <input id="commit-author" class="commit-author-input" maxlength="120"
+                               autocomplete="name" placeholder="Name recorded on this commit">
                         <div class="commit-footer">
-                            <span class="commit-hint">A clear message helps you find this version later.</span>
+                            <span class="commit-hint">Author is also recorded on merges; older commits may show “Not recorded”.</span>
                             <button id="commit-button" class="button button-primary commit-button" type="button" disabled>
                                 <span aria-hidden="true">⌁</span> Commit
                             </button>
@@ -228,6 +231,37 @@
                         <div id="recent-commits" class="recent-commits"></div>
                     </article>
                 </div>
+            </section>
+
+            <section class="panel graph-panel" aria-label="Visual commit graph">
+                <div class="panel-heading graph-heading">
+                    <div>
+                        <span class="section-kicker">COMMIT TOPOLOGY</span>
+                        <h2>Visual history</h2>
+                        <p class="panel-subtitle">Branches, parent links, merge points, and HEAD references.</p>
+                    </div>
+                    <div class="graph-controls" aria-label="Graph zoom controls">
+                        <button id="graph-zoom-out" class="icon-button compact" type="button"
+                                aria-label="Zoom out graph" title="Zoom out">−</button>
+                        <button id="graph-zoom-reset" class="graph-zoom-label" type="button"
+                                aria-label="Reset graph zoom">100%</button>
+                        <button id="graph-zoom-in" class="icon-button compact" type="button"
+                                aria-label="Zoom in graph" title="Zoom in">+</button>
+                    </div>
+                </div>
+                <div id="graph-branches" class="graph-branches" aria-label="Branch references"></div>
+                <div class="graph-layout">
+                    <div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Scrollable commit graph">
+                        <div id="graph-canvas" class="graph-canvas">
+                            <svg id="graph-edges" class="graph-edges" aria-hidden="true"></svg>
+                            <div id="graph-rows" class="graph-rows"></div>
+                        </div>
+                    </div>
+                    <aside id="graph-details" class="graph-details" aria-label="Commit details" aria-live="polite">
+                        <div class="graph-details-empty">Select a commit node to inspect its metadata and changes.</div>
+                    </aside>
+                </div>
+                <p id="graph-status" class="graph-status" role="status" hidden></p>
             </section>
 
             <section class="panel history-panel">

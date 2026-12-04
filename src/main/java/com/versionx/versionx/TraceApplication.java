@@ -8,10 +8,10 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @SpringBootApplication(scanBasePackages = "com.versionx")
 @EntityScan("com.versionx.entity")
 @EnableJpaRepositories("com.versionx.repository")
-public class VersionxApplication {
+public class TraceApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(VersionxApplication.class, args);
+		SpringApplication.run(TraceApplication.class, args);
 	}
 
 }

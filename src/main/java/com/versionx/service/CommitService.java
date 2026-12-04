@@ -3,6 +3,7 @@ package com.versionx.service;
 import com.versionx.dto.CommitComparisonResponse;
 import com.versionx.dto.CommitDetailResponse;
 import com.versionx.dto.CommitFileResponse;
+import com.versionx.dto.CommitGraphResponse;
 import com.versionx.dto.CommitRequest;
 import com.versionx.dto.CommitSummaryResponse;
 import com.versionx.dto.FileChangeType;
@@ -120,6 +121,7 @@ public class CommitService {
                             project,
                             commitId,
                             request.message().trim(),
+                            normalizeAuthor(request.author()),
                             snapshot.snapshotHash(),
                             branch.getHeadCommit(),
                             null
@@ -166,16 +168,31 @@ public class CommitService {
                         branch.getHeadCommit() == null ? null : branch.getHeadCommit().getCommitId(),
                         projectId
                 ).stream()
-                .map(commit -> new CommitSummaryResponse(
-                        commit.getCommitId(),
-                        commit.getCommitMessage(),
-                        commit.getCreatedAt(),
-                        commit.getSnapshotHash(),
-                        snapshotFileRepository.countByVersionCommitId(commit.getId()),
-                        commit.getFirstParent() == null ? null : commit.getFirstParent().getCommitId(),
-                        commit.getSecondParent() == null ? null : commit.getSecondParent().getCommitId()
-                ))
+                .map(this::toSummary)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public CommitGraphResponse graph(Long projectId) {
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new ProjectNotFoundException(projectId));
+        List<Branch> branches = branchRepository.findAllByProjectIdOrderByNameAsc(projectId);
+        List<CommitSummaryResponse> commits = commitGraphService.reachableCommitsFromHeads(
+                        branches.stream()
+                                .map(branch -> branch.getHeadCommit() == null
+                                        ? null : branch.getHeadCommit().getCommitId())
+                                .toList(),
+                        projectId
+                ).stream()
+                .map(this::toSummary)
+                .toList();
+        return new CommitGraphResponse(
+                project.getActiveBranchId(),
+                branches.stream()
+                        .map(branch -> com.versionx.dto.BranchResponse.from(branch, project.getActiveBranchId()))
+                        .toList(),
+                commits
+        );
     }
 
     @Transactional(readOnly = true)
@@ -332,12 +349,30 @@ public class CommitService {
         return new CommitDetailResponse(
                 commit.getCommitId(),
                 commit.getCommitMessage(),
+                commit.getAuthor(),
                 commit.getCreatedAt(),
                 commit.getSnapshotHash(),
                 commit.getFirstParent() == null ? null : commit.getFirstParent().getCommitId(),
                 commit.getSecondParent() == null ? null : commit.getSecondParent().getCommitId(),
                 List.copyOf(files)
         );
+    }
+
+    private CommitSummaryResponse toSummary(VersionCommit commit) {
+        return new CommitSummaryResponse(
+                commit.getCommitId(),
+                commit.getCommitMessage(),
+                commit.getAuthor(),
+                commit.getCreatedAt(),
+                commit.getSnapshotHash(),
+                snapshotFileRepository.countByVersionCommitId(commit.getId()),
+                commit.getFirstParent() == null ? null : commit.getFirstParent().getCommitId(),
+                commit.getSecondParent() == null ? null : commit.getSecondParent().getCommitId()
+        );
+    }
+
+    private String normalizeAuthor(String author) {
+        return author == null || author.isBlank() ? null : author.trim();
     }
 
     private record CommitContext(String branchId, String headCommitId) {

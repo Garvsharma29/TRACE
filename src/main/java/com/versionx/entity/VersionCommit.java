@@ -39,6 +39,9 @@ public class VersionCommit {
     @Column(nullable = false, length = 500, updatable = false)
     private String commitMessage;
 
+    @Column(length = 120, updatable = false)
+    private String author;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -75,9 +78,22 @@ public class VersionCommit {
             VersionCommit firstParent,
             VersionCommit secondParent
     ) {
+        this(project, commitId, commitMessage, null, snapshotHash, firstParent, secondParent);
+    }
+
+    public VersionCommit(
+            Project project,
+            String commitId,
+            String commitMessage,
+            String author,
+            String snapshotHash,
+            VersionCommit firstParent,
+            VersionCommit secondParent
+    ) {
         this.project = project;
         this.commitId = commitId;
         this.commitMessage = commitMessage;
+        this.author = author;
         this.snapshotHash = snapshotHash;
         this.firstParent = firstParent;
         this.secondParent = secondParent;
@@ -102,6 +118,10 @@ public class VersionCommit {
 
     public String getCommitMessage() {
         return commitMessage;
+    }
+
+    public String getAuthor() {
+        return author;
     }
 
     public Instant getCreatedAt() {

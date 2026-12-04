@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
-class VersionxApplicationTests {
+class TraceApplicationTests {
 
     @LocalServerPort
     private int port;
@@ -404,6 +404,40 @@ class VersionxApplicationTests {
         }
 
         @Test
+        void commitGraphIncludesBranchHeadsParentsAndAuthorship() throws Exception {
+            String projectId = createProject("Commit graph");
+            createFile(projectId, "README.md", "main\n");
+            JsonNode firstCommit = createCommit(projectId, "Initial", "Graph Author");
+            String firstCommitId = firstCommit.get("commitId").asText();
+            String mainBranchId = defaultBranch(projectId);
+
+            String featureBranchId = createBranch(projectId, "feature/graph");
+            checkout(projectId, featureBranchId);
+            updateFile(projectId, "README.md", "feature\n");
+            JsonNode featureCommit = createCommit(projectId, "Feature update", "Feature Author");
+            String featureCommitId = featureCommit.get("commitId").asText();
+
+            String response = mockMvc.perform(get("/api/projects/{projectId}/commits/graph", projectId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeBranchId").value(featureBranchId))
+                    .andExpect(jsonPath("$.branches.length()").value(2))
+                    .andExpect(jsonPath("$.commits.length()").value(2))
+                    .andReturn().getResponse().getContentAsString();
+            JsonNode graph = objectMapper.readTree(response);
+            JsonNode initial = findJsonByField(graph.get("commits"), "commitId", firstCommitId);
+            JsonNode feature = findJsonByField(graph.get("commits"), "commitId", featureCommitId);
+            org.junit.jupiter.api.Assertions.assertEquals("Graph Author", initial.get("author").asText());
+            org.junit.jupiter.api.Assertions.assertEquals("Feature Author", feature.get("author").asText());
+            org.junit.jupiter.api.Assertions.assertEquals(firstCommitId, feature.get("firstParentCommitId").asText());
+            org.junit.jupiter.api.Assertions.assertTrue(initial.get("firstParentCommitId").isNull());
+
+            JsonNode main = findJsonByField(graph.get("branches"), "branchId", mainBranchId);
+            JsonNode featureBranch = findJsonByField(graph.get("branches"), "branchId", featureBranchId);
+            org.junit.jupiter.api.Assertions.assertEquals(firstCommitId, main.get("headCommitId").asText());
+            org.junit.jupiter.api.Assertions.assertEquals(featureCommitId, featureBranch.get("headCommitId").asText());
+        }
+
+        @Test
         void createsTwoParentMergeAndPersistsThenCompletesConflictResolution() throws Exception {
             String projectId = createProject("Merge project");
             createFile(projectId, "shared.txt", "one\ntwo\n");
@@ -412,19 +446,20 @@ class VersionxApplicationTests {
             String feature = createBranch(projectId, "feature");
             checkout(projectId, feature);
             updateFile(projectId, "shared.txt", "feature\ntwo\n");
-            createCommit(projectId, "feature edit");
+            String featureCommitId = createCommit(projectId, "feature edit").get("commitId").asText();
 
             String main = defaultBranch(projectId);
             checkout(projectId, main);
             updateFile(projectId, "shared.txt", "one\nmain\n");
-            createCommit(projectId, "main edit");
+            String mainCommitId = createCommit(projectId, "main edit").get("commitId").asText();
 
             String mergeResponse = mockMvc.perform(post("/api/projects/{projectId}/branches/{targetBranchId}/merge",
                                     projectId, main)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "sourceBranchId", feature,
-                                    "message", "Merge feature"
+                                    "message", "Merge feature",
+                                    "author", "Merge Author"
                             ))))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("MERGED"))
@@ -434,6 +469,20 @@ class VersionxApplicationTests {
                     .orElseThrow();
             org.junit.jupiter.api.Assertions.assertNotNull(mergeCommit.getFirstParent());
             org.junit.jupiter.api.Assertions.assertNotNull(mergeCommit.getSecondParent());
+            org.junit.jupiter.api.Assertions.assertEquals("Merge Author", mergeCommit.getAuthor());
+            String graphResponse = mockMvc.perform(get("/api/projects/{projectId}/commits/graph", projectId))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            JsonNode graphMergeCommit = findJsonByField(
+                    objectMapper.readTree(graphResponse).get("commits"), "commitId", mergeCommitId
+            );
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    mainCommitId, graphMergeCommit.get("firstParentCommitId").asText()
+            );
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    featureCommitId, graphMergeCommit.get("secondParentCommitId").asText()
+            );
+            org.junit.jupiter.api.Assertions.assertEquals("Merge Author", graphMergeCommit.get("author").asText());
 
             mockMvc.perform(get("/api/projects/{projectId}/files/content", projectId)
                             .param("path", "shared.txt"))
@@ -453,7 +502,8 @@ class VersionxApplicationTests {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "sourceBranchId", conflicting,
-                                    "message", "Resolve overlapping edits"
+                                    "message", "Resolve overlapping edits",
+                                    "author", "Conflict Author"
                             ))))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("CONFLICTS"))
@@ -467,7 +517,7 @@ class VersionxApplicationTests {
                     .andExpect(jsonPath("$.pending").value(true))
                     .andExpect(jsonPath("$.unresolvedCount").value(1));
 
-            mockMvc.perform(post("/api/projects/{projectId}/branches/{branchId}/resolve-conflict", projectId, main)
+            String resolvedMergeResponse = mockMvc.perform(post("/api/projects/{projectId}/branches/{branchId}/resolve-conflict", projectId, main)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "path", "shared.txt",
@@ -476,7 +526,13 @@ class VersionxApplicationTests {
                             ))))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("MERGED"))
-                    .andExpect(jsonPath("$.mergeCommitId").isNotEmpty());
+                    .andExpect(jsonPath("$.mergeCommitId").isNotEmpty())
+                    .andReturn().getResponse().getContentAsString();
+            String resolvedMergeCommitId = objectMapper.readTree(resolvedMergeResponse).get("mergeCommitId").asText();
+            var resolvedMergeCommit = versionCommitRepository
+                    .findByCommitIdAndProjectId(resolvedMergeCommitId, Long.valueOf(projectId))
+                    .orElseThrow();
+            org.junit.jupiter.api.Assertions.assertEquals("Conflict Author", resolvedMergeCommit.getAuthor());
             org.junit.jupiter.api.Assertions.assertFalse(pendingMergeRepository.existsById(pendingMergeId));
             mockMvc.perform(get("/api/projects/{projectId}/files/content", projectId)
                             .param("path", "shared.txt"))
@@ -685,14 +741,28 @@ class VersionxApplicationTests {
     }
 
     private JsonNode createCommit(String projectId, String message) throws Exception {
+        return createCommit(projectId, message, null);
+    }
+
+    private JsonNode createCommit(String projectId, String message, String author) throws Exception {
+        Map<String, Object> request = new java.util.HashMap<>();
+        request.put("message", message);
+        if (author != null) request.put("author", author);
         String response = mockMvc.perform(post("/api/projects/{projectId}/commits", projectId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(java.util.Map.of("message", message))))
+                        .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
         return objectMapper.readTree(response);
+    }
+
+    private JsonNode findJsonByField(JsonNode values, String field, String expected) {
+        for (JsonNode value : values) {
+            if (expected.equals(value.path(field).asText())) return value;
+        }
+        throw new AssertionError("Could not find " + field + " value " + expected);
     }
 
     private String fileJson(String path, String content) throws Exception {

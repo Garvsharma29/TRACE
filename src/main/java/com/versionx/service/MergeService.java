@@ -143,7 +143,8 @@ public class MergeService {
 
             if (!conflicts.isEmpty()) {
                 PendingMerge pending = persistPendingMerge(
-                        projectId, source, target, base, sourceHead, targetHead, request.message(), merged
+                        projectId, source, target, base, sourceHead, targetHead,
+                        request.message(), request.author(), merged
                 );
                 return result(
                         "CONFLICTS",
@@ -158,7 +159,8 @@ public class MergeService {
 
             Map<String, byte[]> contents = contentsFromResults(merged);
             String mergeCommitId = createMergeCommit(
-                    projectId, source, target, base, sourceHead, targetHead, request.message(), contents
+                    projectId, source, target, base, sourceHead, targetHead,
+                    request.message(), request.author(), contents
             );
             return result("MERGED", null, source, target, base, mergeCommitId, List.of());
         });
@@ -289,6 +291,7 @@ public class MergeService {
             VersionCommit sourceHead,
             VersionCommit targetHead,
             String message,
+            String author,
             Map<String, MergeFileResult> results
     ) {
         return transactionTemplate.execute(status -> {
@@ -296,7 +299,8 @@ public class MergeService {
             Branch managedSource = branchService.requireBranch(projectId, source.getBranchId());
             Branch managedTarget = branchService.requireBranch(projectId, target.getBranchId());
             PendingMerge pending = pendingMergeRepository.saveAndFlush(new PendingMerge(
-                    project, managedSource, managedTarget, base, sourceHead, targetHead, message.trim()
+                    project, managedSource, managedTarget, base, sourceHead, targetHead,
+                    message.trim(), normalizeAuthor(author)
             ));
             List<PendingMergeFile> files = results.entrySet().stream()
                     .map(entry -> new PendingMergeFile(
@@ -320,6 +324,7 @@ public class MergeService {
             VersionCommit sourceHead,
             VersionCommit targetHead,
             String message,
+            String author,
             Map<String, byte[]> contents
     ) {
         String commitId = UUID.randomUUID().toString();
@@ -335,6 +340,7 @@ public class MergeService {
                         project,
                         commitId,
                         message.trim(),
+                        normalizeAuthor(author),
                         snapshot.snapshotHash(),
                         managedTarget.getHeadCommit(),
                         managedSource.getHeadCommit()
@@ -401,6 +407,7 @@ public class MergeService {
                         project,
                         commitId,
                         managedPending.getMessage(),
+                        managedPending.getAuthor(),
                         snapshot.snapshotHash(),
                         managedTarget.getHeadCommit(),
                         managedSource.getHeadCommit()
@@ -609,6 +616,10 @@ public class MergeService {
                 mergeCommitId,
                 List.copyOf(conflicts)
         );
+    }
+
+    private String normalizeAuthor(String author) {
+        return author == null || author.isBlank() ? null : author.trim();
     }
 
     private String id(VersionCommit commit) {

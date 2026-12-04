@@ -3,6 +3,9 @@ const state = {
     project: null,
     files: [],
     commits: [],
+    graph: null,
+    graphSelection: null,
+    graphZoom: 1,
     branches: [],
     pendingMerge: null,
     currentFile: null,
@@ -39,6 +42,7 @@ const elements = {
     deleteFileButton: document.querySelector("#delete-file-button"),
     newFileButton: document.querySelector("#new-file-button"),
     commitMessage: document.querySelector("#commit-message"),
+    commitAuthor: document.querySelector("#commit-author"),
     commitButton: document.querySelector("#commit-button"),
     commitFeedback: document.querySelector("#commit-feedback"),
     branchSelector: document.querySelector("#branch-selector"),
@@ -59,6 +63,13 @@ const elements = {
     recentCommits: document.querySelector("#recent-commits"),
     recentCount: document.querySelector("#recent-count"),
     historyList: document.querySelector("#history-list"),
+    graphBranches: document.querySelector("#graph-branches"),
+    graphScroll: document.querySelector("#graph-scroll"),
+    graphCanvas: document.querySelector("#graph-canvas"),
+    graphEdges: document.querySelector("#graph-edges"),
+    graphRows: document.querySelector("#graph-rows"),
+    graphDetails: document.querySelector("#graph-details"),
+    graphStatus: document.querySelector("#graph-status"),
     compareFrom: document.querySelector("#compare-from"),
     compareTo: document.querySelector("#compare-to"),
     compareButton: document.querySelector("#compare-button"),
@@ -400,6 +411,355 @@ function renderHistory() {
     }
 }
 
+const GRAPH_COLORS = ["#a78bfa", "#60a5fa", "#4ade80", "#fbbf24", "#fb7185", "#2dd4bf", "#c084fc"];
+
+function graphLaneLayout(graph) {
+    const branches = [...(graph.branches || [])].sort((first, second) => {
+        if (first.active !== second.active) return first.active ? -1 : 1;
+        if (first.defaultBranch !== second.defaultBranch) return first.defaultBranch ? -1 : 1;
+        return first.name.localeCompare(second.name);
+    });
+    const commitById = new Map((graph.commits || []).map((commit) => [commit.commitId, commit]));
+    const laneByBranch = new Map();
+    const laneByCommit = new Map();
+
+    branches.forEach((branch, lane) => {
+        laneByBranch.set(branch.branchId, lane);
+        const visited = new Set();
+        const pending = branch.headCommitId ? [branch.headCommitId] : [];
+        while (pending.length > 0) {
+            const commitId = pending.pop();
+            if (!commitId || visited.has(commitId)) continue;
+            visited.add(commitId);
+            const commit = commitById.get(commitId);
+            if (!commit) continue;
+            if (!laneByCommit.has(commitId)) laneByCommit.set(commitId, lane);
+            if (commit.firstParentCommitId) pending.push(commit.firstParentCommitId);
+            if (commit.secondParentCommitId) pending.push(commit.secondParentCommitId);
+        }
+    });
+
+    for (const commit of graph.commits || []) {
+        if (!laneByCommit.has(commit.commitId)) laneByCommit.set(commit.commitId, 0);
+    }
+
+    return { branches, laneByBranch, laneByCommit, commitById, laneCount: Math.max(branches.length, 1) };
+}
+
+function renderGraph() {
+    const graph = state.graph;
+    elements.graphBranches.replaceChildren();
+    elements.graphRows.replaceChildren();
+    elements.graphEdges.replaceChildren();
+
+    if (!graph) {
+        elements.graphRows.append(element("div", "graph-empty", "No commit graph data is available."));
+        return;
+    }
+
+    const layout = graphLaneLayout(graph);
+    for (const branch of layout.branches) {
+        const lane = layout.laneByBranch.get(branch.branchId) || 0;
+        const reference = element("button", `graph-ref${branch.active ? " is-active" : ""}`);
+        reference.type = "button";
+        reference.style.setProperty("--ref-color", GRAPH_COLORS[lane % GRAPH_COLORS.length]);
+        reference.disabled = branch.active || state.busy.has("checkout-branch");
+        reference.setAttribute("aria-label", branch.active
+            ? `${branch.name}, current branch`
+            : `Check out branch ${branch.name}`);
+        reference.append(
+            element("span", "", branch.name),
+            element("span", "graph-ref-head", branch.headCommitId ? `HEAD ${shortId(branch.headCommitId)}` : "unborn"),
+            branch.active ? element("span", "graph-ref-head", "CURRENT") : element("span", "graph-ref-head", "CHECKOUT")
+        );
+        reference.addEventListener("click", async () => {
+            elements.branchSelector.value = branch.branchId;
+            await checkoutBranch();
+        });
+        elements.graphBranches.append(reference);
+    }
+
+    const commits = graph.commits || [];
+    if (commits.length === 0) {
+        elements.graphRows.append(element("div", "graph-empty", "No commits yet. Create a commit to start the graph."));
+        elements.graphDetails.replaceChildren(element(
+            "div", "graph-details-empty", "Commit details will appear here after the first commit."
+        ));
+        return;
+    }
+
+    if (state.graphSelection && !layout.commitById.has(state.graphSelection.commit.commitId)) {
+        state.graphSelection = null;
+    }
+
+    const zoom = state.graphZoom;
+    const rowHeight = 68 * zoom;
+    const laneSpacing = 52 * zoom;
+    const laneWidth = Math.max(72 * zoom, (layout.laneCount - 1) * laneSpacing + 42 * zoom);
+    elements.graphCanvas.style.setProperty("--graph-lane-width", `${laneWidth}px`);
+    elements.graphCanvas.style.setProperty("--graph-row-height", `${rowHeight}px`);
+    elements.graphCanvas.style.minWidth = `${laneWidth + 300}px`;
+    elements.graphEdges.setAttribute("width", String(laneWidth));
+    elements.graphEdges.setAttribute("height", String(rowHeight * commits.length));
+    elements.graphEdges.setAttribute("viewBox", `0 0 ${laneWidth} ${rowHeight * commits.length}`);
+
+    const rowIndexById = new Map(commits.map((commit, index) => [commit.commitId, index]));
+    const refsByHead = new Map();
+    for (const branch of layout.branches) {
+        if (!branch.headCommitId) continue;
+        if (!refsByHead.has(branch.headCommitId)) refsByHead.set(branch.headCommitId, []);
+        refsByHead.get(branch.headCommitId).push(branch);
+    }
+
+    commits.forEach((commit, rowIndex) => {
+        const lane = layout.laneByCommit.get(commit.commitId) || 0;
+        const color = GRAPH_COLORS[lane % GRAPH_COLORS.length];
+        const nodeX = lane * laneSpacing + 21 * zoom;
+        const nodeY = rowIndex * rowHeight + rowHeight / 2;
+        const row = element("article", "graph-row");
+        row.id = `graph-row-${commit.commitId}`;
+        row.dataset.commitId = commit.commitId;
+
+        const laneCell = element("div", "graph-lane-cell");
+        const node = element("button", `graph-node${commit.secondParentCommitId ? " is-merge" : ""}`
+            + `${state.graphSelection?.commit.commitId === commit.commitId ? " is-selected" : ""}`);
+        node.type = "button";
+        node.style.left = `${nodeX}px`;
+        node.style.setProperty("--node-color", color);
+        node.setAttribute("aria-label", `Inspect ${commit.secondParentCommitId ? "merge " : ""}commit ${commit.message}`);
+        node.title = `Commit ${commit.commitId}`;
+        node.append(element("span", "graph-node-marker"));
+        node.addEventListener("click", () => openGraphCommit(commit.commitId));
+        laneCell.append(node);
+
+        const content = element("div", "graph-commit-content");
+        const topLine = element("div", "graph-commit-topline");
+        const message = element("button", "graph-message-button", commit.message);
+        message.type = "button";
+        message.title = commit.message;
+        message.addEventListener("click", () => openGraphCommit(commit.commitId));
+        topLine.append(message);
+        if (commit.secondParentCommitId) {
+            topLine.append(element("span", "graph-merge-label", "MERGE"));
+        }
+        for (const branch of refsByHead.get(commit.commitId) || []) {
+            const ref = element("span", "graph-ref-label", branch.name);
+            const branchLane = layout.laneByBranch.get(branch.branchId) || 0;
+            ref.style.setProperty("--ref-color", GRAPH_COLORS[branchLane % GRAPH_COLORS.length]);
+            topLine.append(ref);
+        }
+
+        const meta = element("div", "graph-commit-meta");
+        const commitId = element("span", "graph-commit-id", shortId(commit.commitId));
+        commitId.title = `Commit ID: ${commit.commitId}`;
+        const author = element("span", "graph-commit-author", commit.author || "Not recorded");
+        const date = element("span", "", formatDate(commit.createdAt));
+        meta.append(commitId, author, date);
+        content.append(topLine, meta);
+
+        const parents = [
+            [commit.firstParentCommitId, "parent"],
+            [commit.secondParentCommitId, "merge parent"]
+        ].filter(([parentId]) => parentId);
+        if (parents.length > 0) {
+            const parentLinks = element("div", "graph-commit-meta");
+            for (const [parentId, label] of parents) {
+                const link = element("button", "graph-parent-link", `${label} ${shortId(parentId)}`);
+                link.type = "button";
+                link.title = `Navigate to ${label} ${parentId}`;
+                link.addEventListener("click", () => navigateToGraphCommit(parentId));
+                parentLinks.append(link);
+            }
+            content.append(parentLinks);
+        }
+        row.append(laneCell, content);
+        elements.graphRows.append(row);
+
+        for (const [parentId, parentIndex] of [
+            [commit.firstParentCommitId, 0],
+            [commit.secondParentCommitId, 1]
+        ]) {
+            const targetRow = rowIndexById.get(parentId);
+            if (targetRow === undefined) continue;
+            const parentLane = layout.laneByCommit.get(parentId) || 0;
+            const parentX = parentLane * laneSpacing + 21 * zoom;
+            const parentY = targetRow * rowHeight + rowHeight / 2;
+            const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            const controlY = (nodeY + parentY) / 2;
+            path.setAttribute("d", `M ${nodeX} ${nodeY} C ${nodeX} ${controlY}, ${parentX} ${controlY}, ${parentX} ${parentY}`);
+            path.setAttribute("stroke", color);
+            if (parentIndex === 1) path.classList.add("is-second-parent");
+            elements.graphEdges.append(path);
+        }
+    });
+    renderGraphDetails();
+}
+
+async function openGraphCommit(commitId) {
+    if (!state.project || state.busy.has("graph-detail")) return;
+    const projectId = state.project.id;
+    const commit = (state.graph?.commits || []).find((item) => item.commitId === commitId);
+    if (!commit) return;
+    state.graphSelection = { commit, loading: true };
+    renderGraph();
+    elements.graphDetails.replaceChildren(element("div", "graph-loading", "Loading commit details…"));
+    state.busy.add("graph-detail");
+
+    try {
+        const detail = await apiRequest(
+            `/api/projects/${projectId}/commits/${encodeURIComponent(commitId)}`
+        );
+        let changes;
+        if (detail.firstParentCommitId) {
+            const query = new URLSearchParams({ from: detail.firstParentCommitId, to: commitId });
+            const comparison = await apiRequest(`/api/projects/${projectId}/commits/compare?${query}`);
+            changes = comparison.files.filter((file) => file.changeType !== "UNCHANGED");
+        } else {
+            changes = detail.files.map((file) => ({
+                path: file.path,
+                changeType: "ADDED",
+                fromHash: null,
+                toHash: file.contentHash,
+                diff: []
+            }));
+        }
+        if (state.project?.id !== projectId || state.graphSelection?.commit.commitId !== commitId) return;
+        state.graphSelection = { commit, detail, changes, selectedPath: changes[0]?.path || null };
+        renderGraphDetails();
+        renderGraph();
+    } catch (error) {
+        if (state.project?.id !== projectId) return;
+        state.graphSelection = { commit, error: error.message };
+        renderGraphDetails();
+    } finally {
+        state.busy.delete("graph-detail");
+    }
+}
+
+async function navigateToGraphCommit(commitId) {
+    await openGraphCommit(commitId);
+    const row = document.getElementById(`graph-row-${commitId}`);
+    if (row) {
+        elements.graphScroll.scrollTo({ top: row.offsetTop, behavior: "smooth" });
+    }
+}
+
+function renderGraphDetails() {
+    const selection = state.graphSelection;
+    elements.graphDetails.replaceChildren();
+    if (!selection) {
+        elements.graphDetails.append(element(
+            "div", "graph-details-empty", "Select a commit node to inspect its metadata and changes."
+        ));
+        return;
+    }
+    if (selection.loading) {
+        elements.graphDetails.append(element("div", "graph-loading", "Loading commit details…"));
+        return;
+    }
+    if (selection.error) {
+        elements.graphDetails.append(element("div", "graph-details-empty", `Could not load commit: ${selection.error}`));
+        return;
+    }
+
+    const { commit, detail, changes } = selection;
+    elements.graphDetails.append(
+        element("h3", "graph-detail-heading", detail.message),
+        element("div", "graph-detail-id", detail.commitId)
+    );
+    const metadata = element("dl", "graph-detail-meta");
+    for (const [label, value] of [
+        ["Author", detail.author || "Not recorded"],
+        ["Created", formatDate(detail.createdAt)],
+        ["Files", String(detail.files.length)],
+        ["Commit type", detail.secondParentCommitId ? "Two-parent merge" : "Commit"],
+        ["Snapshot SHA-256", detail.snapshotHash]
+    ]) {
+        const item = element("div", "");
+        item.append(element("dt", "", label), element("dd", "", value));
+        metadata.append(item);
+    }
+    elements.graphDetails.append(metadata);
+
+    const parents = [detail.firstParentCommitId, detail.secondParentCommitId].filter(Boolean);
+    elements.graphDetails.append(element("h4", "graph-detail-section-title", "Parents"));
+    const parentList = element("div", "graph-detail-parents");
+    if (parents.length === 0) {
+        parentList.append(element("span", "graph-commit-meta", "Root commit"));
+    } else {
+        for (const [index, parentId] of parents.entries()) {
+            const parent = element("button", "graph-parent-link", `${index === 1 ? "Merge parent" : "Parent"} ${shortId(parentId)}`);
+            parent.type = "button";
+            parent.addEventListener("click", () => navigateToGraphCommit(parentId));
+            parentList.append(parent);
+        }
+    }
+    elements.graphDetails.append(parentList, element("h4", "graph-detail-section-title", `Changed files · ${changes.length}`));
+
+    const fileList = element("div", "graph-detail-file-list");
+    if (changes.length === 0) {
+        fileList.append(element("p", "graph-commit-meta", "No file changes in this snapshot."));
+    } else {
+        for (const change of changes) {
+            const button = element("button", `graph-file-button${selection.selectedPath === change.path ? " is-selected" : ""}`);
+            button.type = "button";
+            button.title = `${change.changeType}: ${change.path}`;
+            button.append(
+                element("span", `graph-file-type ${change.changeType.toLowerCase()}`, change.changeType),
+                element("span", "", change.path)
+            );
+            button.addEventListener("click", () => {
+                selection.selectedPath = change.path;
+                renderGraphDetails();
+            });
+            fileList.append(button);
+        }
+    }
+    elements.graphDetails.append(fileList);
+
+    const selectedChange = changes.find((change) => change.path === selection.selectedPath);
+    if (selectedChange) renderGraphFileDiff(selectedChange);
+
+    const actions = element("div", "graph-detail-actions");
+    const restore = element("button", "history-action restore-action", "Restore workspace");
+    restore.type = "button";
+    restore.addEventListener("click", () => restoreCommit({
+        ...commit,
+        message: detail.message,
+        fileCount: detail.files.length
+    }));
+    actions.append(restore);
+    elements.graphDetails.append(actions);
+}
+
+function renderGraphFileDiff(change) {
+    const diff = element("div", "graph-file-diff");
+    if (change.changeType === "MODIFIED" && change.diff?.length) {
+        for (const line of change.diff) {
+            const lineClass = line.startsWith("+ ")
+                ? "graph-file-diff-line is-added"
+                : line.startsWith("- ") ? "graph-file-diff-line is-removed" : "graph-file-diff-line";
+            diff.append(element("span", lineClass, line));
+        }
+    } else if (change.changeType === "MODIFIED") {
+        diff.append(element("span", "graph-file-diff-line", "Binary or non-UTF-8 content changed."));
+    } else {
+        const content = change.changeType === "ADDED" ? "Added in this commit." : "Deleted in this commit.";
+        diff.append(element("span", "graph-file-diff-line", content));
+    }
+    const hashInfo = element("span", "graph-file-diff-line", `Snapshot hash: ${change.toHash || change.fromHash || "not available"}`);
+    diff.append(hashInfo);
+    elements.graphDetails.append(diff);
+}
+
+function updateGraphZoom(delta) {
+    state.graphZoom = delta === 0
+        ? 1
+        : Math.min(1.5, Math.max(0.7, Math.round((state.graphZoom + delta) * 10) / 10));
+    document.querySelector("#graph-zoom-reset").textContent = `${Math.round(state.graphZoom * 100)}%`;
+    renderGraph();
+}
+
 async function checkHealth() {
     try {
         await apiRequest("/api/health");
@@ -424,6 +784,8 @@ async function loadProjects(preferredProjectId) {
             state.project = null;
             state.files = [];
             state.commits = [];
+            state.graph = null;
+            state.graphSelection = null;
             state.currentFile = null;
             state.originalContent = "";
             elements.dashboard.hidden = true;
@@ -466,11 +828,19 @@ async function selectProject(project) {
     elements.statFiles.textContent = "…";
     elements.recentCommits.replaceChildren(element("p", "recent-empty", "Loading activity…"));
     elements.historyList.replaceChildren(element("div", "history-empty", "Loading commit history…"));
+    elements.graphRows.replaceChildren(element("div", "graph-loading", "Loading commit graph…"));
+    elements.graphBranches.replaceChildren();
+    elements.graphStatus.hidden = true;
+    state.graph = null;
+    state.graphSelection = null;
+    elements.graphDetails.replaceChildren(element(
+        "div", "graph-details-empty", "Select a commit node to inspect its metadata and changes."
+    ));
     elements.diffPanel.hidden = true;
     elements.commitFeedback.hidden = true;
     elements.commitMessage.value = "";
 
-    await Promise.all([loadFiles(), loadCommits(), loadBranches()]);
+    await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
 }
 
 async function loadFiles() {
@@ -518,6 +888,28 @@ async function loadCommits() {
         renderHistory();
         renderCommitSelects();
         showToast(`Unable to load commit history: ${error.message}`, "error");
+    }
+}
+
+async function loadGraph() {
+    const projectId = state.project?.id;
+    if (!projectId) return;
+    try {
+        const graph = await apiRequest(`/api/projects/${projectId}/commits/graph`);
+        if (state.project?.id !== projectId) return;
+        state.graph = graph;
+        elements.graphStatus.hidden = true;
+        renderGraph();
+    } catch (error) {
+        if (state.project?.id !== projectId) return;
+        state.graph = null;
+        elements.graphBranches.replaceChildren();
+        elements.graphRows.replaceChildren(element("div", "graph-empty", "Commit graph could not be loaded."));
+        elements.graphStatus.textContent = `Unable to load commit graph: ${error.message}`;
+        elements.graphStatus.hidden = false;
+        elements.graphDetails.replaceChildren(element(
+            "div", "graph-details-empty", "Graph details are unavailable until the graph API responds."
+        ));
     }
 }
 
@@ -691,6 +1083,7 @@ async function createBranch(event) {
         });
         elements.createBranchForm.reset();
         await loadBranches();
+        await loadGraph();
         setBranchFeedback(`Created branch ${branch.name}.`);
     } catch (error) {
         setBranchFeedback(error.message, true);
@@ -719,7 +1112,7 @@ async function checkoutBranch() {
             { method: "POST" }
         );
         clearEditor();
-        await Promise.all([loadFiles(), loadCommits()]);
+        await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
         await loadBranches();
         setBranchFeedback(`Checked out ${checkedOut.name}.`);
     } catch (error) {
@@ -742,6 +1135,7 @@ async function deleteBranch() {
             method: "DELETE"
         });
         await loadBranches();
+        await loadGraph();
         setBranchFeedback(`Deleted branch ${branch.name}.`);
     } catch (error) {
         setBranchFeedback(error.message, true);
@@ -763,7 +1157,14 @@ async function mergeBranches(event) {
     try {
         const result = await apiRequest(
             `/api/projects/${projectId}/branches/${encodeURIComponent(target.branchId)}/merge`,
-            { method: "POST", body: JSON.stringify({ sourceBranchId, message }) }
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    sourceBranchId,
+                    message,
+                    author: elements.commitAuthor.value.trim() || null
+                })
+            }
         );
         if (result.status === "CONFLICTS") {
             await loadBranches();
@@ -771,7 +1172,7 @@ async function mergeBranches(event) {
         } else {
             elements.mergeMessage.value = "";
             clearEditor();
-            await Promise.all([loadFiles(), loadCommits(), loadBranches()]);
+            await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
             const statusText = result.status === "FAST_FORWARD" ? "Fast-forward completed." : "Merge commit created.";
             setBranchFeedback(statusText);
         }
@@ -797,7 +1198,7 @@ async function resolveConflict(path, strategy, content) {
         );
         if (result.status === "MERGED") {
             clearEditor();
-            await Promise.all([loadFiles(), loadCommits()]);
+            await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
             setBranchFeedback(`Conflict resolved; merge commit ${shortId(result.mergeCommitId)} created.`);
         } else {
             setBranchFeedback(`Saved resolution for ${path}.`);
@@ -976,7 +1377,10 @@ async function createCommit() {
     try {
         const commit = await apiRequest(`/api/projects/${projectId}/commits`, {
             method: "POST",
-            body: JSON.stringify({ message })
+            body: JSON.stringify({
+                message,
+                author: elements.commitAuthor.value.trim() || null
+            })
         });
         if (state.project?.id !== projectId) return;
         elements.commitMessage.value = "";
@@ -984,7 +1388,7 @@ async function createCommit() {
         elements.commitFeedback.textContent = `Saved checkpoint ${shortId(commit.commitId)} · ${commit.files.length} files`;
         elements.commitFeedback.className = "inline-feedback is-success";
         elements.commitFeedback.hidden = false;
-        await Promise.all([loadFiles(), loadCommits()]);
+        await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
         showToast(`Commit created: ${commit.message}`);
     } catch (error) {
         elements.commitFeedback.textContent = error.message;
@@ -1137,6 +1541,9 @@ function registerEvents() {
     elements.compareFrom.addEventListener("change", updateCompareButton);
     elements.compareTo.addEventListener("change", updateCompareButton);
     elements.compareButton.addEventListener("click", compareCommits);
+    document.querySelector("#graph-zoom-out").addEventListener("click", () => updateGraphZoom(-0.1));
+    document.querySelector("#graph-zoom-in").addEventListener("click", () => updateGraphZoom(0.1));
+    document.querySelector("#graph-zoom-reset").addEventListener("click", () => updateGraphZoom(0));
     document.querySelector("#close-diff-button").addEventListener("click", () => {
         elements.diffPanel.hidden = true;
     });

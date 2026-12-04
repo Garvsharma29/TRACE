@@ -53,6 +53,9 @@ public class PendingMerge {
     @Column(nullable = false, length = 500, updatable = false)
     private String message;
 
+    @Column(length = 120, updatable = false)
+    private String author;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -71,6 +74,19 @@ public class PendingMerge {
             VersionCommit targetHead,
             String message
     ) {
+        this(project, sourceBranch, targetBranch, baseCommit, sourceHead, targetHead, message, null);
+    }
+
+    public PendingMerge(
+            Project project,
+            Branch sourceBranch,
+            Branch targetBranch,
+            VersionCommit baseCommit,
+            VersionCommit sourceHead,
+            VersionCommit targetHead,
+            String message,
+            String author
+    ) {
         this.pendingMergeId = UUID.randomUUID().toString();
         this.project = project;
         this.sourceBranch = sourceBranch;
@@ -79,6 +95,7 @@ public class PendingMerge {
         this.sourceHead = sourceHead;
         this.targetHead = targetHead;
         this.message = message;
+        this.author = author;
         this.createdAt = Instant.now();
     }
 
@@ -112,6 +129,10 @@ public class PendingMerge {
 
     public String getMessage() {
         return message;
+    }
+
+    public String getAuthor() {
+        return author;
     }
 
     public Instant getCreatedAt() {

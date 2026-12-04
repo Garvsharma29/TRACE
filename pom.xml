@@ -12,7 +12,7 @@
 	<artifactId>trace</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>Trace</name>
-	<description>A lightweight, local-first version control system.</description>
+	<description>Trace is a local-first version-control learning workspace with immutable snapshots, branches, merges, and a visual commit graph.</description>
 	<url/>
 	<licenses>
 		<license/>

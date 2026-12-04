@@ -2,6 +2,7 @@ package com.versionx.controller;
 
 import com.versionx.dto.CommitComparisonResponse;
 import com.versionx.dto.CommitDetailResponse;
+import com.versionx.dto.CommitGraphResponse;
 import com.versionx.dto.CommitRequest;
 import com.versionx.dto.CommitSummaryResponse;
 import com.versionx.dto.RestoreResponse;
@@ -46,6 +47,11 @@ public class CommitController {
     @GetMapping
     public List<CommitSummaryResponse> history(@PathVariable Long projectId) {
         return commitService.history(projectId);
+    }
+
+    @GetMapping("/graph")
+    public CommitGraphResponse graph(@PathVariable Long projectId) {
+        return commitService.graph(projectId);
     }
 
     @GetMapping("/compare")

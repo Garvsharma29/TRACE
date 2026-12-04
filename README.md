@@ -1,21 +1,29 @@
 # Trace
 
-Trace is a lightweight, local-first version-control application for college software-engineering projects. It provides a browser dashboard and a custom Java versioning engine for tracking project files, saving immutable snapshots, exploring commit history, creating branches, comparing revisions, restoring work, and merging branch histories.
+> A local-first version-control workspace for understanding and managing project history.
+
+Trace is a lightweight version-control application for college software-engineering projects. It provides a browser dashboard and a custom Java versioning engine for tracking project files, saving immutable snapshots, exploring commit history, creating branches, comparing revisions, restoring work, and merging branch histories.
+
+## Product vision
+
+Trace aims to make core version-control concepts visible and approachable: working files become immutable snapshots, branches point to commit histories, and a visual graph makes parent relationships and merges easier to inspect. The application is intended for local development and learning. It implements its own versioning engine and does not invoke Git, JGit, or another Git implementation.
 
 ## Problem statement
 
 Small projects often need a straightforward way to preserve working versions and experiment on separate lines of development without setting up a remote hosting service. Trace provides project-scoped workspaces and a visual interface for common version-control tasks. Its engine is implemented in this application; it does **not** invoke Git, JGit, or another Git implementation.
 
-Trace is intended as a learning and local-development tool. It is not a hosted collaboration platform or a replacement for mature distributed version-control tools.
+Trace is intended as a learning and local-development tool, not a hosted collaboration platform or a replacement for mature distributed version-control tools.
 
 ## Features
 
 - Create, list, update, and delete projects.
 - Create, list, read, edit, and delete files in a project workspace.
 - Create commits with a user-supplied message.
+- Optionally record a user-supplied author name on commits and merge commits; old commits without attribution remain marked as unrecorded.
 - Calculate SHA-256 hashes for file contents and deterministic hashes for file manifests.
 - Store commit file snapshots in project-specific, newly created directories.
 - Browse branch-reachable commit history and commit manifests.
+- Explore all branch-reachable commits in an interactive visual graph with branch refs, parent/merge edges, commit details, file changes, and checkout controls.
 - Compare two commits and inspect added, modified, deleted, and unchanged paths; text changes include a basic line diff.
 - Restore a commit snapshot into the working workspace without creating another commit.
 - Create and list branches, checkout branches, and delete eligible branches.
@@ -149,6 +157,7 @@ File metadata includes `path`, `size`, and `contentHash`; file reads include `pa
 |---|---|---|
 | `POST` | `/api/projects/{projectId}/commits` | `201` commit detail |
 | `GET` | `/api/projects/{projectId}/commits` | `200` active-branch-reachable history |
+| `GET` | `/api/projects/{projectId}/commits/graph` | `200` all branch refs and commits reachable from any branch |
 | `GET` | `/api/projects/{projectId}/commits/{commitId}` | `200` commit detail and file manifest |
 | `GET` | `/api/projects/{projectId}/commits/compare?from={commitId}&to={commitId}` | `200` file differences |
 | `POST` | `/api/projects/{projectId}/commits/{commitId}/restore` | `200` restore result |
@@ -157,11 +166,14 @@ Create commit:
 
 ```json
 {
-  "message": "Add project overview"
+  "message": "Add project overview",
+  "author": "Alex Developer"
 }
 ```
 
-History items include `commitId`, `message`, `createdAt`, `snapshotHash`, `fileCount`, `firstParentCommitId`, and `secondParentCommitId`. Commit detail includes the same identifying metadata (except `fileCount`) plus `files`, each with `path`, `contentHash`, and `size`.
+`author` is optional and limited to 120 characters. History items include `commitId`, `message`, `author` (nullable for older/unattributed commits), `createdAt`, `snapshotHash`, `fileCount`, `firstParentCommitId`, and `secondParentCommitId`. Commit detail includes the same identifying metadata (except `fileCount`) plus `files`, each with `path`, `contentHash`, and `size`.
+
+The graph response contains `activeBranchId`, branch references (`branchId`, `name`, `headCommitId`, `defaultBranch`, `active`), and the commits reachable from any branch HEAD. Its commit records include both parent IDs and author attribution. It does not expose commits that are no longer reachable from any branch.
 
 Comparison returns `fromCommitId`, `toCommitId`, and `files`. Each file difference has `path`, `changeType` (`ADDED`, `MODIFIED`, `DELETED`, or `UNCHANGED`), `fromHash`, `toHash`, and `diff`. For modified UTF-8 text files, `diff` is a list of basic `- ` and `+ ` line entries; for binary or invalid UTF-8 files it is empty.
 
@@ -202,11 +214,12 @@ Checkout takes no request body. Merge request:
 ```json
 {
   "sourceBranchId": "source-branch-uuid",
-  "message": "Merge dashboard feature"
+  "message": "Merge dashboard feature",
+  "author": "Alex Developer"
 }
 ```
 
-Merge result `status` is `FAST_FORWARD`, `ALREADY_UP_TO_DATE`, `MERGED`, or `CONFLICTS`. Responses may include `pendingMergeId`, `sourceBranchId`, `targetBranchId`, `baseCommitId`, `mergeCommitId`, and `conflicts`.
+Merge `author` is optional and uses the same limit as commit author. For a merge requiring conflict resolution, the author is retained in pending merge metadata and applied to the completed merge commit. Merge result `status` is `FAST_FORWARD`, `ALREADY_UP_TO_DATE`, `MERGED`, or `CONFLICTS`. Responses may include `pendingMergeId`, `sourceBranchId`, `targetBranchId`, `baseCommitId`, `mergeCommitId`, and `conflicts`.
 
 Read pending conflicts from the conflicts route. Resolve one path using:
 
@@ -301,6 +314,27 @@ No screenshots are included yet. Add genuine captures of the running application
 - H2 is configured for a local persistent database by default, and Hibernate schema management is set to `update`; database migration tooling is not included.
 - Filesystem and database changes cannot be committed as one atomic transaction. The application uses compensating cleanup/restore attempts, but this is not a substitute for backups.
 - Snapshot content deduplication is not implemented.
+
+## Roadmap
+
+These are possible future directions, not implemented features:
+
+- Add a safe merge-abort and pending-merge recovery workflow.
+- Add database migration tooling and stronger recovery across database/filesystem failures.
+- Evaluate scalable snapshot deduplication and large-history graph rendering.
+- Consider collaboration and identity features only if the product scope expands beyond local use.
+
+There is no delivery schedule or guarantee for these roadmap items.
+
+## GitHub repository metadata
+
+The GitHub repository settings are managed outside this source tree. Suggested repository description:
+
+> Trace is a local-first version-control learning workspace with immutable snapshots, branches, merges, and a visual commit graph.
+
+Suggested topics: `version-control`, `java`, `spring-boot`, `maven`, `h2`, `developer-tools`, `commit-graph`, `college-project`.
+
+No project website URL is currently configured. Add one only if an actual project site becomes available.
 
 ## Repository structure
 

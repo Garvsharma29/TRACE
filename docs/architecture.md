@@ -37,6 +37,8 @@ The application entry point explicitly scans the `com.versionx` package tree, wh
 
 `ProjectOperationLock` uses a fixed set of 64 in-process lock stripes keyed by project ID. This coordinates overlapping operations within one application process; it is not a distributed lock.
 
+The commit graph endpoint (`GET /api/projects/{projectId}/commits/graph`) combines branch HEAD references with the commits reachable through both parent links. Graph records expose commit UUIDs, optional author attribution, timestamps, snapshot hashes, and parent IDs. The dashboard positions reachable commits on branch-colored lanes and draws first- and second-parent connections. A commit's author is user-supplied; existing records without an author display as “Not recorded”.
+
 ## Request lifecycle
 
 1. The browser makes an HTTP request to a Spring MVC controller.
