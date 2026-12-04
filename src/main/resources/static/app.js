@@ -89,7 +89,7 @@ async function apiRequest(path, options = {}) {
             }
         });
     } catch (error) {
-        throw new Error("Cannot reach VersionX. Check that the Spring Boot application is running.");
+        throw new Error("Cannot reach Trace. Check that the Spring Boot application is running.");
     }
 
     if (!response.ok) {
@@ -203,7 +203,7 @@ function renderProjectHeader() {
     elements.projectName.textContent = name;
     elements.projectAvatar.textContent = name.trim().charAt(0).toUpperCase() || "P";
     elements.userAvatar.textContent = name.trim().charAt(0).toUpperCase() || "P";
-    elements.projectDescription.textContent = project.description || "A local VersionX workspace.";
+    elements.projectDescription.textContent = project.description || "A local Trace workspace.";
     elements.projectCreatedAt.textContent = `Created ${formatDate(project.createdAt, { dateStyle: "medium" })}`;
     elements.footerProjectId.textContent = `Project ${project.id}`;
 }

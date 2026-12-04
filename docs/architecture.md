@@ -1,6 +1,6 @@
-# VersionX Architecture
+# Trace Architecture
 
-VersionX is a local-first, single-application version-control tool. Its backend is a Spring Boot REST application, metadata is stored in H2 through Spring Data JPA, and project workspaces and immutable snapshot contents are stored on the local filesystem. The browser dashboard is served from Spring Boot's static resources.
+Trace is a local-first, single-application version-control tool. Its backend is a Spring Boot REST application, metadata is stored in H2 through Spring Data JPA, and project workspaces and immutable snapshot contents are stored on the local filesystem. The browser dashboard is served from Spring Boot's static resources.
 
 ## System architecture
 
@@ -20,7 +20,7 @@ Services (com.versionx.service)
         └── Workspace/snapshot storage → local filesystem
 ```
 
-The application entry point explicitly scans the `com.versionx` package tree. Controllers accept and return DTOs rather than exposing JPA entities. Services coordinate validation, persistence, filesystem operations, and project-scoped operation locking. `GlobalExceptionHandler` maps known validation, not-found, conflict, and storage exceptions to structured API errors.
+The application entry point explicitly scans the `com.versionx` package tree, which is retained as the existing Java namespace. Controllers accept and return DTOs rather than exposing JPA entities. Services coordinate validation, persistence, filesystem operations, and project-scoped operation locking. `GlobalExceptionHandler` maps known validation, not-found, conflict, and storage exceptions to structured API errors.
 
 ## Main components
 
@@ -67,20 +67,20 @@ The database stores each manifest's relative path, content hash, byte size, and 
 
 ## Branch checkout lifecycle
 
-1. VersionX resolves the project, active branch, and requested destination branch.
+1. Trace resolves the project, active branch, and requested destination branch.
 2. Checkout is rejected if the current or destination branch has a pending merge, or if the current workspace differs from its branch HEAD snapshot.
 3. The destination branch's snapshot manifest is read. The snapshot storage service stages the new workspace contents before replacing the workspace directory.
 4. The project active-branch pointer is updated in H2.
-5. If updating the active branch pointer fails, VersionX attempts to restore the previous workspace.
+5. If updating the active branch pointer fails, Trace attempts to restore the previous workspace.
 
 Creating a branch points it at the active branch's current HEAD. Deleting the default branch, checked-out branch, or a branch involved in a pending merge is rejected. Commits on other branches remain addressable through the commit graph even when their branch is later removed, unless the project itself is deleted.
 
 ## Three-way merge lifecycle
 
 1. The requested target branch must be active, and the workspace must match its HEAD.
-2. If the source HEAD is already an ancestor of the target, the merge reports `ALREADY_UP_TO_DATE`. If the target HEAD is an ancestor of the source HEAD, VersionX restores the source snapshot and advances the target pointer (`FAST_FORWARD`); this does not create a new merge commit.
+2. If the source HEAD is already an ancestor of the target, the merge reports `ALREADY_UP_TO_DATE`. If the target HEAD is an ancestor of the source HEAD, Trace restores the source snapshot and advances the target pointer (`FAST_FORWARD`); this does not create a new merge commit.
 3. Otherwise, the commit graph service finds a best common ancestor by traversing first and second parents.
-4. VersionX compares each path in the base, source, and target manifests. Identical results and changes present on only one side are carried through. Divergent file additions, deletion/modification, binary content changes, and overlapping text edits become conflicts.
+4. Trace compares each path in the base, source, and target manifests. Identical results and changes present on only one side are carried through. Divergent file additions, deletion/modification, binary content changes, and overlapping text edits become conflicts.
 5. UTF-8 text files are merged using line-oriented LCS edit sequences. Disjoint edits are combined; equal edits are accepted once; overlapping edits are conservatively reported as conflicts. The LCS matrix is bounded to one million cells per comparison; larger changed files use a conservative whole-file edit and may conflict rather than being merged.
 6. A conflict-free result is captured as a new immutable snapshot and persisted as a merge commit whose first parent is the target HEAD and second parent is the source HEAD. Only the target branch HEAD advances.
 
@@ -91,7 +91,7 @@ An unrelated pair of histories cannot be auto-merged and returns a conflict erro
 1. If a merge finds conflicts, the pending merge and per-path merge state are stored in H2. It includes the source and target branch IDs, relevant heads, base commit, requested message, conflict type, and any automatically merged file bytes.
 2. The dashboard fetches pending conflict details from the conflicts endpoint. The state survives application restarts because it is persisted in the database.
 3. A client submits a resolution for one conflict path using `SOURCE`, `TARGET`, or `MANUAL`. Manual content is UTF-8 text. Selecting a source/target version for a deleted file records deletion.
-4. When all conflict paths are resolved, VersionX verifies the branch heads and clean target workspace again, captures the final snapshot, persists a two-parent merge commit, advances the target branch, and removes the pending merge.
-5. If final commit persistence fails, VersionX attempts to restore the workspace to the prior target HEAD and remove the incomplete snapshot.
+4. When all conflict paths are resolved, Trace verifies the branch heads and clean target workspace again, captures the final snapshot, persists a two-parent merge commit, advances the target branch, and removes the pending merge.
+5. If final commit persistence fails, Trace attempts to restore the workspace to the prior target HEAD and remove the incomplete snapshot.
 
 There is no endpoint to abort a pending merge; resolve its conflicts before checking out another branch or creating a new branch.

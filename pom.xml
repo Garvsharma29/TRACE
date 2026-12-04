@@ -9,10 +9,10 @@
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>com.versionx</groupId>
-	<artifactId>versionx</artifactId>
+	<artifactId>trace</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>VersionX</name>
-	<description>A lightweight version control system.</description>
+	<name>Trace</name>
+	<description>A lightweight, local-first version control system.</description>
 	<url/>
 	<licenses>
 		<license/>

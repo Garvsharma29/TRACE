@@ -1,4 +1,4 @@
-name: CI
+name: Trace CI
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: Tests and JavaScript syntax
+    name: Trace tests and JavaScript syntax
     runs-on: windows-latest
     steps:
       - name: Check out source

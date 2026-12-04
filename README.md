@@ -1,12 +1,12 @@
-# VersionX
+# Trace
 
-VersionX is a lightweight, local-first version-control application for college software-engineering projects. It provides a browser dashboard and a custom Java versioning engine for tracking project files, saving immutable snapshots, exploring commit history, creating branches, comparing revisions, restoring work, and merging branch histories.
+Trace is a lightweight, local-first version-control application for college software-engineering projects. It provides a browser dashboard and a custom Java versioning engine for tracking project files, saving immutable snapshots, exploring commit history, creating branches, comparing revisions, restoring work, and merging branch histories.
 
 ## Problem statement
 
-Small projects often need a straightforward way to preserve working versions and experiment on separate lines of development without setting up a remote hosting service. VersionX provides project-scoped workspaces and a visual interface for common version-control tasks. Its engine is implemented in this application; it does **not** invoke Git, JGit, or another Git implementation.
+Small projects often need a straightforward way to preserve working versions and experiment on separate lines of development without setting up a remote hosting service. Trace provides project-scoped workspaces and a visual interface for common version-control tasks. Its engine is implemented in this application; it does **not** invoke Git, JGit, or another Git implementation.
 
-VersionX is intended as a learning and local-development tool. It is not a hosted collaboration platform or a replacement for mature distributed version-control tools.
+Trace is intended as a learning and local-development tool. It is not a hosted collaboration platform or a replacement for mature distributed version-control tools.
 
 ## Features
 
@@ -56,7 +56,7 @@ See [docs/architecture.md](docs/architecture.md) for request and operation lifec
 
 ### Commits, hashes, and snapshots
 
-When creating a commit, VersionX inspects the current project workspace, copies each file into a new commit-specific snapshot directory, computes the file's SHA-256 content hash, and persists the commit and manifest metadata in H2. A manifest hash is computed deterministically from the path-sorted relative paths and their content hashes.
+When creating a commit, Trace inspects the current project workspace, copies each file into a new commit-specific snapshot directory, computes the file's SHA-256 content hash, and persists the commit and manifest metadata in H2. A manifest hash is computed deterministically from the path-sorted relative paths and their content hashes.
 
 Default snapshot layout:
 
@@ -84,15 +84,15 @@ The default branch and checked-out branch cannot be deleted. Branches participat
 
 ### Three-way merge
 
-When the source is already reachable from the target, VersionX reports `ALREADY_UP_TO_DATE`. When the target is an ancestor of the source, it performs a `FAST_FORWARD`: the workspace is restored to the source snapshot and the target pointer advances without creating a merge commit.
+When the source is already reachable from the target, Trace reports `ALREADY_UP_TO_DATE`. When the target is an ancestor of the source, it performs a `FAST_FORWARD`: the workspace is restored to the source snapshot and the target pointer advances without creating a merge commit.
 
-For divergent histories, VersionX finds a common ancestor, then compares each path in the base, source, and target snapshots. Changes made on only one side and identical results are carried through. UTF-8 text files use a line-based LCS edit comparison. Disjoint edits can be combined; overlapping changes are reported as conflicts. The LCS matrix is limited to one million cells; larger changed files are treated conservatively as whole-file changes.
+For divergent histories, Trace finds a common ancestor, then compares each path in the base, source, and target snapshots. Changes made on only one side and identical results are carried through. UTF-8 text files use a line-based LCS edit comparison. Disjoint edits can be combined; overlapping changes are reported as conflicts. The LCS matrix is limited to one million cells; larger changed files are treated conservatively as whole-file changes.
 
 Add/add, delete/modify, binary-content, and overlapping-text cases may require explicit resolution. Paths are compared literally; rename detection is not supported. Histories without a common commit are rejected.
 
 ### Conflict resolution
 
-Conflicted merge state and per-path resolutions are stored in H2. Pending conflict data includes branch/commit references, merge message, conflict details, and automatically merged contents. Use `SOURCE` or `TARGET` to select a snapshot version, or `MANUAL` with UTF-8 content. Choosing a side where the file is absent records a deletion. When all conflicts are resolved, VersionX creates the final snapshot and two-parent commit, advances the target branch, and removes the pending merge. The target workspace must still match its original HEAD.
+Conflicted merge state and per-path resolutions are stored in H2. Pending conflict data includes branch/commit references, merge message, conflict details, and automatically merged contents. Use `SOURCE` or `TARGET` to select a snapshot version, or `MANUAL` with UTF-8 content. Choosing a side where the file is absent records a deletion. When all conflicts are resolved, Trace creates the final snapshot and two-parent commit, advances the target branch, and removes the pending merge. The target workspace must still match its original HEAD.
 
 There is no merge-abort endpoint. Pending conflicts must be resolved before another branch can be checked out or a new branch created.
 
@@ -257,12 +257,14 @@ The default configuration stores persistent H2 data under `./data/`, workspace f
 
 ```powershell
 $env:DB_URL = "jdbc:h2:file:./data/versionx-db;DB_CLOSE_ON_EXIT=FALSE"
-$env:VERSIONX_WORKSPACE_ROOT = ".\workspace\projects"
-$env:VERSIONX_SNAPSHOT_ROOT = ".\storage"
+$env:TRACE_WORKSPACE_ROOT = ".\workspace\projects"
+$env:TRACE_SNAPSHOT_ROOT = ".\storage"
 .\mvnw.cmd spring-boot:run
 ```
 
-H2 console access is disabled by default. It can be enabled for local development with `$env:VERSIONX_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network.
+H2 console access is disabled by default. It can be enabled for local development with `$env:TRACE_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network.
+
+The `TRACE_*` variables are preferred. Existing `VERSIONX_*` variables and `versionx.*` storage property keys remain accepted for compatibility. The default database filename remains `versionx-db` so an existing local database continues to be used without moving or modifying it.
 
 ### Run verification
 
@@ -290,7 +292,7 @@ No screenshots are included yet. Add genuine captures of the running application
 
 ## Known limitations
 
-- VersionX is local-first and has no authentication, remote hosting, or multi-user collaboration layer.
+- Trace is local-first and has no authentication, remote hosting, or multi-user collaboration layer.
 - Project operation locking is process-local and does not coordinate multiple application instances.
 - Merge matching is path-based; rename detection is not implemented.
 - Three-way text merge is line-oriented and conservative, with an LCS matrix limit of one million cells; some large or ambiguous changes are reported as conflicts.

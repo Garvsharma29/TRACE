@@ -43,7 +43,7 @@ public class WorkspaceService {
     public WorkspaceService(
             ProjectRepository projectRepository,
             ProjectOperationLock operationLock,
-            @Value("${versionx.workspace-root:./workspace/projects}") String workspaceRoot
+            @Value("${trace.workspace-root:./workspace/projects}") String workspaceRoot
     ) {
         this.projectRepository = projectRepository;
         this.operationLock = operationLock;

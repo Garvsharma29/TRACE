@@ -82,8 +82,8 @@ class VersionxApplicationTests {
     @BeforeEach
     void clearProjects() throws Exception {
         for (var project : projectRepository.findAll()) projectService.delete(project.getId());
-        removeOrphanedTestData(Path.of("target", "versionx-test-workspace", "projects"), false);
-        removeOrphanedTestData(Path.of("target", "versionx-test-storage", "projects"), true);
+        removeOrphanedTestData(Path.of("target", "trace-test-workspace", "projects"), false);
+        removeOrphanedTestData(Path.of("target", "trace-test-storage", "projects"), true);
     }
 
     private void removeOrphanedTestData(Path projectsDirectory, boolean snapshots) throws Exception {
@@ -172,7 +172,7 @@ class VersionxApplicationTests {
                 .andExpect(jsonPath("$.message").value("Project name is required"));
 
         String request = """
-                {"name":"VersionX","description":"First"}
+                {"name":"Trace","description":"First"}
                 """;
         mockMvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON).content(request))
                 .andExpect(status().isCreated());
@@ -192,7 +192,7 @@ class VersionxApplicationTests {
         org.junit.jupiter.api.Assertions.assertTrue(
                 response.getHeaders().getContentType().isCompatibleWith(MediaType.TEXT_HTML)
         );
-        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("VersionX"));
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("Trace"));
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("/app.js"));
 
         ResponseEntity<String> script = testRestTemplate.getForEntity(
@@ -259,7 +259,7 @@ class VersionxApplicationTests {
                 firstSnapshotHash
         );
         Path firstSnapshot = Path.of(
-                "target", "versionx-test-storage", "projects", projectId,
+                "target", "trace-test-storage", "projects", projectId,
                 "commits", firstCommitId, "files", "src", "README.md"
         );
         org.junit.jupiter.api.Assertions.assertEquals("one\nsame\n", Files.readString(firstSnapshot));
@@ -652,8 +652,8 @@ class VersionxApplicationTests {
         String projectId = createProject("Delete committed project");
         createFile(projectId, "README.md", "saved");
         JsonNode commit = createCommit(projectId, "Keep no data after project deletion");
-        Path projectWorkspace = Path.of("target", "versionx-test-workspace", "projects", projectId);
-        Path projectSnapshots = Path.of("target", "versionx-test-storage", "projects", projectId);
+        Path projectWorkspace = Path.of("target", "trace-test-workspace", "projects", projectId);
+        Path projectSnapshots = Path.of("target", "trace-test-storage", "projects", projectId);
         org.junit.jupiter.api.Assertions.assertTrue(Files.exists(projectWorkspace));
         org.junit.jupiter.api.Assertions.assertTrue(Files.exists(projectSnapshots));
 

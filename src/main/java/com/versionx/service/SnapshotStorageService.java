@@ -43,7 +43,7 @@ public class SnapshotStorageService {
 
     public SnapshotStorageService(
             WorkspaceService workspaceService,
-            @Value("${versionx.snapshot-root:./storage}") String snapshotRoot
+            @Value("${trace.snapshot-root:./storage}") String snapshotRoot
     ) {
         this.workspaceService = workspaceService;
         this.snapshotRoot = Path.of(snapshotRoot).toAbsolutePath().normalize();
