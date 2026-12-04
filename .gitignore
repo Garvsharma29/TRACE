@@ -1,0 +1,36 @@
+# Maven build output
+/target/
+
+# Runtime database and application data
+/data/
+/workspace/
+/storage/
+*.mv.db
+*.trace.db
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# IDE settings
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.settings/
+.project
+.classpath
+
+# Temporary files and logs
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

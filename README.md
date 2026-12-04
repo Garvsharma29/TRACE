@@ -1,0 +1,314 @@
+# VersionX
+
+VersionX is a lightweight, local-first version-control application for college software-engineering projects. It provides a browser dashboard and a custom Java versioning engine for tracking project files, saving immutable snapshots, exploring commit history, creating branches, comparing revisions, restoring work, and merging branch histories.
+
+## Problem statement
+
+Small projects often need a straightforward way to preserve working versions and experiment on separate lines of development without setting up a remote hosting service. VersionX provides project-scoped workspaces and a visual interface for common version-control tasks. Its engine is implemented in this application; it does **not** invoke Git, JGit, or another Git implementation.
+
+VersionX is intended as a learning and local-development tool. It is not a hosted collaboration platform or a replacement for mature distributed version-control tools.
+
+## Features
+
+- Create, list, update, and delete projects.
+- Create, list, read, edit, and delete files in a project workspace.
+- Create commits with a user-supplied message.
+- Calculate SHA-256 hashes for file contents and deterministic hashes for file manifests.
+- Store commit file snapshots in project-specific, newly created directories.
+- Browse branch-reachable commit history and commit manifests.
+- Compare two commits and inspect added, modified, deleted, and unchanged paths; text changes include a basic line diff.
+- Restore a commit snapshot into the working workspace without creating another commit.
+- Create and list branches, checkout branches, and delete eligible branches.
+- Fast-forward and three-way merge branches with two-parent merge commits when needed.
+- Persist merge conflicts in H2 and resolve them by choosing the source version, target version, or manual UTF-8 content.
+- Use a dark browser dashboard served by the Spring Boot application.
+- Check service availability at `GET /api/health`.
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Backend | Java 21, Spring Boot 3.5.7, Spring Web, Spring Data JPA, Bean Validation |
+| Build | Maven through the checked-in Maven Wrapper |
+| Database | H2 file database by default; in-memory H2 for tests |
+| Snapshot/workspace storage | Local filesystem |
+| Frontend | HTML5, CSS3, vanilla JavaScript |
+| Tests | JUnit 5 and Spring Boot Test |
+| CI | GitHub Actions on Windows with Java 21 |
+
+## Architecture
+
+The backend uses a layered package structure:
+
+- `controller`: Spring MVC API controllers.
+- `dto`: validated request and response records.
+- `entity`: JPA persistence entities.
+- `repository`: Spring Data JPA repositories.
+- `service`: project, workspace, commit, branch, merge, graph, and storage logic.
+- `exception`: domain exceptions and API error mapping.
+- `util`: SHA-256 and relative-path helpers.
+
+Static browser files are under `src/main/resources/static/`. H2 stores project, branch, commit, manifest, and pending-merge metadata. Workspace files and commit contents are stored locally on disk. The application uses a fixed set of in-process project lock stripes for state-changing file/version operations; this is not a distributed lock.
+
+See [docs/architecture.md](docs/architecture.md) for request and operation lifecycles.
+
+## How the version-control engine works
+
+### Commits, hashes, and snapshots
+
+When creating a commit, VersionX inspects the current project workspace, copies each file into a new commit-specific snapshot directory, computes the file's SHA-256 content hash, and persists the commit and manifest metadata in H2. A manifest hash is computed deterministically from the path-sorted relative paths and their content hashes.
+
+Default snapshot layout:
+
+```text
+storage/
+└── projects/
+    └── {projectId}/
+        └── commits/
+            └── {commitId}/
+                └── files/
+                    └── {relativePath}
+```
+
+Commit metadata includes the snapshot hash and parent commit IDs. Manifest entries store the relative file path, content hash, byte size, and storage path. Snapshot file creation uses `CREATE_NEW`; snapshot reads validate the bytes against the recorded content hash. No content-addressed deduplication layer is currently implemented.
+
+### Commit graph
+
+Each ordinary commit has a first parent pointing to the active branch's previous HEAD. A merge commit has two parents: first the target branch HEAD, then the source branch HEAD. Branches point to commits; history returned by the commits endpoint is restricted to commits reachable from the active branch's HEAD.
+
+### Branching and checkout
+
+Every project has a default `main` branch. New branches start at the active branch's current HEAD. Checkout is permitted only when the working tree matches the current HEAD snapshot and neither the current nor destination branch has a pending merge. The workspace is staged from the destination snapshot before replacement, then the project's active branch is updated.
+
+The default branch and checked-out branch cannot be deleted. Branches participating in a pending merge cannot be deleted. Deleting a branch does not delete commits or snapshots that remain in storage.
+
+### Three-way merge
+
+When the source is already reachable from the target, VersionX reports `ALREADY_UP_TO_DATE`. When the target is an ancestor of the source, it performs a `FAST_FORWARD`: the workspace is restored to the source snapshot and the target pointer advances without creating a merge commit.
+
+For divergent histories, VersionX finds a common ancestor, then compares each path in the base, source, and target snapshots. Changes made on only one side and identical results are carried through. UTF-8 text files use a line-based LCS edit comparison. Disjoint edits can be combined; overlapping changes are reported as conflicts. The LCS matrix is limited to one million cells; larger changed files are treated conservatively as whole-file changes.
+
+Add/add, delete/modify, binary-content, and overlapping-text cases may require explicit resolution. Paths are compared literally; rename detection is not supported. Histories without a common commit are rejected.
+
+### Conflict resolution
+
+Conflicted merge state and per-path resolutions are stored in H2. Pending conflict data includes branch/commit references, merge message, conflict details, and automatically merged contents. Use `SOURCE` or `TARGET` to select a snapshot version, or `MANUAL` with UTF-8 content. Choosing a side where the file is absent records a deletion. When all conflicts are resolved, VersionX creates the final snapshot and two-parent commit, advances the target branch, and removes the pending merge. The target workspace must still match its original HEAD.
+
+There is no merge-abort endpoint. Pending conflicts must be resolved before another branch can be checked out or a new branch created.
+
+## API
+
+All API routes use JSON unless noted otherwise. `{projectId}`, `{branchId}`, and `{commitId}` are path parameters. Error responses include `timestamp`, `status`, `error`, `message`, and `path`.
+
+### Health and projects
+
+| Method | Route | Success |
+|---|---|---|
+| `GET` | `/api/health` | `200` health object, e.g. `{"status":"UP"}` |
+| `GET` | `/api/projects` | `200` array of projects |
+| `POST` | `/api/projects` | `201` created project |
+| `GET` | `/api/projects/{projectId}` | `200` project |
+| `PUT` | `/api/projects/{projectId}` | `200` updated project |
+| `DELETE` | `/api/projects/{projectId}` | `204` |
+
+Create/update project body:
+
+```json
+{
+  "name": "Campus Portal",
+  "description": "Student services application"
+}
+```
+
+Project response fields: `id`, `name`, `description`, `createdAt`. Project name is required and limited to 120 characters; description is limited to 2000 characters.
+
+### Workspace files
+
+| Method | Route | Success |
+|---|---|---|
+| `GET` | `/api/projects/{projectId}/files` | `200` file metadata array |
+| `POST` | `/api/projects/{projectId}/files` | `201` created file metadata |
+| `GET` | `/api/projects/{projectId}/files/content?path=README.md` | `200` path and UTF-8 content |
+| `PUT` | `/api/projects/{projectId}/files` | `200` updated file metadata |
+| `DELETE` | `/api/projects/{projectId}/files?path=README.md` | `204` |
+
+Create/update body:
+
+```json
+{
+  "path": "src/README.md",
+  "content": "# Notes\n"
+}
+```
+
+File metadata includes `path`, `size`, and `contentHash`; file reads include `path` and `content`. Paths are project-relative and validated; unsafe, absolute, or traversal paths are rejected.
+
+### Commits
+
+| Method | Route | Success |
+|---|---|---|
+| `POST` | `/api/projects/{projectId}/commits` | `201` commit detail |
+| `GET` | `/api/projects/{projectId}/commits` | `200` active-branch-reachable history |
+| `GET` | `/api/projects/{projectId}/commits/{commitId}` | `200` commit detail and file manifest |
+| `GET` | `/api/projects/{projectId}/commits/compare?from={commitId}&to={commitId}` | `200` file differences |
+| `POST` | `/api/projects/{projectId}/commits/{commitId}/restore` | `200` restore result |
+
+Create commit:
+
+```json
+{
+  "message": "Add project overview"
+}
+```
+
+History items include `commitId`, `message`, `createdAt`, `snapshotHash`, `fileCount`, `firstParentCommitId`, and `secondParentCommitId`. Commit detail includes the same identifying metadata (except `fileCount`) plus `files`, each with `path`, `contentHash`, and `size`.
+
+Comparison returns `fromCommitId`, `toCommitId`, and `files`. Each file difference has `path`, `changeType` (`ADDED`, `MODIFIED`, `DELETED`, or `UNCHANGED`), `fromHash`, `toHash`, and `diff`. For modified UTF-8 text files, `diff` is a list of basic `- ` and `+ ` line entries; for binary or invalid UTF-8 files it is empty.
+
+Restore example:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8080/api/projects/1/commits/{commitId}/restore"
+```
+
+Restore changes the working workspace and does not create a commit.
+
+### Branches, merges, and conflicts
+
+| Method | Route | Success |
+|---|---|---|
+| `GET` | `/api/projects/{projectId}/branches` | `200` branch array |
+| `POST` | `/api/projects/{projectId}/branches` | `201` branch |
+| `GET` | `/api/projects/{projectId}/branches/{branchId}` | `200` branch |
+| `DELETE` | `/api/projects/{projectId}/branches/{branchId}` | `204` |
+| `POST` | `/api/projects/{projectId}/branches/{branchId}/checkout` | `200` checkout result |
+| `POST` | `/api/projects/{projectId}/branches/{targetBranchId}/merge` | `200` merge result |
+| `GET` | `/api/projects/{projectId}/branches/{branchId}/conflicts` | `200` pending conflict state |
+| `POST` | `/api/projects/{projectId}/branches/{branchId}/resolve-conflict` | `200` resolution/merge result |
+
+Create branch:
+
+```json
+{
+  "name": "feature/dashboard"
+}
+```
+
+Branch response fields: `branchId`, `name`, `headCommitId`, `defaultBranch`, `active`, `createdAt`, and `updatedAt`.
+
+Checkout takes no request body. Merge request:
+
+```json
+{
+  "sourceBranchId": "source-branch-uuid",
+  "message": "Merge dashboard feature"
+}
+```
+
+Merge result `status` is `FAST_FORWARD`, `ALREADY_UP_TO_DATE`, `MERGED`, or `CONFLICTS`. Responses may include `pendingMergeId`, `sourceBranchId`, `targetBranchId`, `baseCommitId`, `mergeCommitId`, and `conflicts`.
+
+Read pending conflicts from the conflicts route. Resolve one path using:
+
+```json
+{
+  "path": "src/App.java",
+  "strategy": "MANUAL",
+  "content": "Complete resolved UTF-8 file content"
+}
+```
+
+For `SOURCE` or `TARGET`, `content` can be omitted:
+
+```json
+{
+  "path": "src/App.java",
+  "strategy": "SOURCE"
+}
+```
+
+Conflict response fields include `path`, `conflictType`, `baseContent`, `sourceContent`, `targetContent`, `binary`, `resolved`, and `resolutionStrategy`. Manual resolution is text input; choose a side for binary snapshots.
+
+### Errors and status codes
+
+The API uses standard success codes shown above. Common error statuses include `400` for invalid input/path or malformed JSON, `404` for missing projects/files/commits/branches, `409` for duplicate names and state conflicts (such as dirty checkout or unrelated histories), and `500` for storage failures.
+
+## Windows installation and setup
+
+### Prerequisites
+
+- Windows 10/11 or Windows Server with PowerShell.
+- A Java 21 JDK installed and available on `PATH` (`java -version` should report version 21).
+- Node.js installed if you want to run the frontend syntax check locally.
+
+The Maven Wrapper is included, so a separate Maven installation is not required.
+
+### Run the application
+
+From the project directory in PowerShell:
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Then open `http://localhost:8080/`. Check the health route at `http://localhost:8080/api/health`.
+
+The default configuration stores persistent H2 data under `./data/`, workspace files under `./workspace/projects/`, and immutable snapshots under `./storage/`. These runtime directories are excluded from Git. Configure alternate locations before starting:
+
+```powershell
+$env:DB_URL = "jdbc:h2:file:./data/versionx-db;DB_CLOSE_ON_EXIT=FALSE"
+$env:VERSIONX_WORKSPACE_ROOT = ".\workspace\projects"
+$env:VERSIONX_SNAPSHOT_ROOT = ".\storage"
+.\mvnw.cmd spring-boot:run
+```
+
+H2 console access is disabled by default. It can be enabled for local development with `$env:VERSIONX_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network.
+
+### Run verification
+
+Run the backend tests:
+
+```powershell
+.\mvnw.cmd clean test
+```
+
+Check the browser JavaScript syntax (requires Node.js):
+
+```powershell
+node --check .\src\main\resources\static\app.js
+```
+
+GitHub Actions runs both checks on pushes and pull requests using Java 21.
+
+## Screenshots
+
+No screenshots are included yet. Add genuine captures of the running application in `docs/screenshots/` and replace these explicitly marked placeholders:
+
+- **[Screenshot placeholder — Dashboard and project explorer]** `docs/screenshots/dashboard.png`
+- **[Screenshot placeholder — Commit history and comparison]** `docs/screenshots/history-diff.png`
+- **[Screenshot placeholder — Branch merge conflict resolution]** `docs/screenshots/merge-conflicts.png`
+
+## Known limitations
+
+- VersionX is local-first and has no authentication, remote hosting, or multi-user collaboration layer.
+- Project operation locking is process-local and does not coordinate multiple application instances.
+- Merge matching is path-based; rename detection is not implemented.
+- Three-way text merge is line-oriented and conservative, with an LCS matrix limit of one million cells; some large or ambiguous changes are reported as conflicts.
+- Manual conflict content is UTF-8 text. Binary conflicts can be resolved by selecting a source or target version.
+- There is no merge-abort API; pending merge conflicts must be resolved before branch checkout or creation.
+- H2 is configured for a local persistent database by default, and Hibernate schema management is set to `update`; database migration tooling is not included.
+- Filesystem and database changes cannot be committed as one atomic transaction. The application uses compensating cleanup/restore attempts, but this is not a substitute for backups.
+- Snapshot content deduplication is not implemented.
+
+## Repository structure
+
+```text
+.github/workflows/ci.yml        GitHub Actions verification
+docs/architecture.md            Component and lifecycle documentation
+mvnw, mvnw.cmd, .mvn/           Maven Wrapper
+pom.xml                         Maven project configuration
+src/main/java/com/versionx/     Spring Boot backend
+src/main/resources/static/      Dashboard HTML, CSS, and JavaScript
+src/test/java/com/versionx/     Integration and unit tests
+src/test/resources/             Test-specific configuration
+```
