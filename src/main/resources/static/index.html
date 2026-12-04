@@ -3,24 +3,23 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#101116">
-    <meta name="description" content="Trace project and version control dashboard">
+    <meta name="theme-color" content="#111318">
+    <meta name="description" content="Trace local version control workspace">
     <title>Trace — Developer workspace</title>
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" defer></script>
 </head>
 <body>
-<div class="app-shell">
-    <aside class="sidebar" aria-label="Project navigation">
-        <a class="brand" href="/" aria-label="Trace dashboard">
+<div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+        <a class="brand" href="/" aria-label="Trace overview" data-nav-view="overview">
             <span class="brand-mark">T</span>
-            <span class="brand-name">tr<span>a</span>ce</span>
-            <span class="brand-edition">WORKSPACE</span>
+            <span class="brand-name">Trace</span>
+            <span class="brand-edition">LOCAL WORKSPACE</span>
         </a>
-
-        <div class="sidebar-section">
+        <div class="sidebar-projects">
             <div class="sidebar-label-row">
-                <span class="sidebar-label">YOUR PROJECTS</span>
+                <span class="sidebar-label">RECENT PROJECTS</span>
                 <button class="icon-button compact" id="new-project-button" type="button"
                         aria-label="Create project" title="Create project">+</button>
             </div>
@@ -28,7 +27,31 @@
                 <p class="sidebar-loading">Loading projects…</p>
             </div>
         </div>
-
+        <nav class="primary-nav" aria-label="Workspace sections">
+            <div class="nav-group">
+                <span class="nav-group-label">WORKSPACE</span>
+                <button class="nav-item is-active" type="button" data-view="overview"><span class="nav-icon">⌂</span><span>Overview</span></button>
+                <button class="nav-item" type="button" data-view="projects"><span class="nav-icon">▦</span><span>Projects</span></button>
+                <button class="nav-item" type="button" data-view="explorer"><span class="nav-icon">⌘</span><span>Explorer</span></button>
+            </div>
+            <div class="nav-group">
+                <span class="nav-group-label">VERSION CONTROL</span>
+                <button class="nav-item" type="button" data-view="history"><span class="nav-icon">◷</span><span>Commit History</span></button>
+                <button class="nav-item" type="button" data-view="graph"><span class="nav-icon">⑂</span><span>Visual Commit Graph</span></button>
+                <button class="nav-item" type="button" data-view="branches"><span class="nav-icon">⌥</span><span>Branches</span></button>
+                <button class="nav-item" type="button" data-view="merge"><span class="nav-icon">⇄</span><span>Merge Center</span><span id="merge-nav-count" class="nav-count" hidden>0</span></button>
+                <button class="nav-item" type="button" data-view="compare"><span class="nav-icon">⇆</span><span>Compare &amp; Diff</span></button>
+            </div>
+            <div class="nav-group">
+                <span class="nav-group-label">AI WORKSPACE</span>
+                <button class="nav-item" type="button" data-view="ai"><span class="nav-icon">✳</span><span>AI Workspace</span><span id="ai-nav-status" class="nav-status-dot"></span></button>
+            </div>
+            <div class="nav-group nav-group-bottom">
+                <span class="nav-group-label">SYSTEM</span>
+                <button class="nav-item" type="button" data-view="settings"><span class="nav-icon">⚙</span><span>Settings</span></button>
+                <button class="nav-item" type="button" data-view="about"><span class="nav-icon">ⓘ</span><span>About Trace</span></button>
+            </div>
+        </nav>
         <div class="sidebar-bottom">
             <div class="connection-state">
                 <span id="health-indicator" class="connection-dot is-pending"></span>
@@ -40,323 +63,232 @@
 
     <main class="main-area">
         <header class="topbar">
-            <div class="breadcrumbs">
-                <span>Workspace</span>
-                <span class="crumb-separator">/</span>
+            <button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button"
+                    aria-label="Collapse sidebar" title="Collapse sidebar">☰</button>
+            <div class="breadcrumbs" aria-label="Breadcrumb">
+                <span>Trace</span><span class="crumb-separator">/</span>
+                <strong id="breadcrumb-view">Overview</strong>
+                <span id="breadcrumb-separator-project" class="crumb-separator">/</span>
                 <strong id="breadcrumb-project">Select a project</strong>
             </div>
             <div class="topbar-actions">
-                <span class="local-badge"><span></span> Local workspace</span>
-                <button id="delete-project-button" class="text-button danger-text" type="button" disabled>
-                    Delete project
-                </button>
-                <div id="user-avatar" class="user-avatar" aria-hidden="true">T</div>
+                <label class="global-project-wrap">
+                    <span class="sr-only">Select project</span>
+                    <select id="global-project-selector" aria-label="Select project">
+                        <option value="">No project selected</option>
+                    </select>
+                </label>
+                <label class="global-search-wrap">
+                    <span class="search-icon" aria-hidden="true">⌕</span>
+                    <input id="global-search" type="search" placeholder="Search projects, files, commits…" autocomplete="off">
+                    <kbd>Ctrl K</kbd>
+                </label>
+                <span class="local-badge"><span></span><span id="topbar-api-label">Local</span></span>
+                <button id="user-avatar" class="user-avatar" type="button" aria-label="Open settings" title="Settings">T</button>
             </div>
         </header>
 
         <div id="global-notice" class="global-notice" role="status" aria-live="polite" hidden></div>
-
-        <section id="empty-project-state" class="empty-project-state">
-            <div class="empty-graphic" aria-hidden="true">
-                <div class="empty-graphic-ring"></div>
-                <span>&lt;/&gt;</span>
-            </div>
-            <p class="eyebrow">YOUR DEVELOPMENT SPACE</p>
-            <h1>Everything starts<br>with a project.</h1>
-            <p>Create a workspace to explore files, save commits, and compare changes.</p>
-            <button id="empty-create-project-button" class="button button-primary" type="button">
-                <span aria-hidden="true">+</span> Create your first project
-            </button>
-        </section>
-
-        <div id="dashboard" class="dashboard" hidden>
-            <section class="project-heading">
-                <div class="project-heading-main">
-                    <div id="project-avatar" class="project-avatar" aria-hidden="true">T</div>
-                    <div>
-                        <div class="project-title-line">
-                            <h1 id="project-name">Project</h1>
-                            <span class="project-visibility"><span></span> PRIVATE</span>
-                        </div>
-                        <p id="project-description">Your local version-controlled workspace.</p>
-                    </div>
-                </div>
-                <div class="project-created">
-                    <span class="mini-icon" aria-hidden="true">◷</span>
-                    <span id="project-created-at">Created recently</span>
-                </div>
+        <div class="main-viewport" id="main-viewport">
+            <section id="empty-project-state" class="empty-project-state" hidden>
+                <div class="empty-graphic" aria-hidden="true"><span>&lt;/&gt;</span></div>
+                <p class="eyebrow">YOUR DEVELOPMENT SPACE</p>
+                <h1>Choose a project<br>to get started.</h1>
+                <p>Create a workspace to explore files, save commits, and compare changes.</p>
+                <button id="empty-create-project-button" class="button button-primary" type="button">
+                    <span aria-hidden="true">+</span> Create your first project
+                </button>
             </section>
 
-            <section class="panel branch-panel" aria-label="Branch controls">
-                <div class="branch-toolbar">
-                    <div class="branch-current">
-                        <span class="section-kicker">CURRENT BRANCH</span>
-                        <label class="sr-only" for="branch-selector">Current branch</label>
-                        <select id="branch-selector" aria-label="Current branch"></select>
-                        <button id="checkout-branch-button" class="button button-secondary button-small"
-                                type="button" disabled>Checkout</button>
-                        <button id="delete-branch-button" class="text-button danger-text" type="button" disabled>
-                            Delete
-                        </button>
-                    </div>
-                    <form id="create-branch-form" class="branch-create-form">
-                        <label class="sr-only" for="new-branch-name">New branch name</label>
-                        <input id="new-branch-name" name="name" maxlength="120" required
-                               placeholder="New branch name" autocomplete="off">
-                        <button id="create-branch-button" class="button button-secondary button-small"
-                                type="submit">Create branch</button>
-                    </form>
+            <section id="projects-view" class="standalone-view" hidden>
+                <div class="page-heading">
+                    <div><span class="section-kicker">WORKSPACE</span><h1>Projects</h1><p>Open and manage your local version-control workspaces.</p></div>
+                    <button id="projects-create-button" class="button button-primary" type="button">+ New project</button>
                 </div>
-                <div class="branch-merge-row">
-                    <div class="branch-merge-label">
-                        <span class="section-kicker">MERGE INTO CURRENT BRANCH</span>
-                        <span id="branch-head-label" class="branch-head-label">No branch selected</span>
-                    </div>
-                    <form id="merge-branch-form" class="merge-form">
-                        <label class="sr-only" for="merge-source-branch">Source branch</label>
-                        <select id="merge-source-branch" required aria-label="Source branch"></select>
-                        <label class="sr-only" for="merge-message">Merge commit message</label>
-                        <input id="merge-message" maxlength="500" required autocomplete="off"
-                               placeholder="Merge commit message">
-                        <button id="merge-branch-button" class="button button-primary button-small"
-                                type="submit" disabled>Merge</button>
-                    </form>
-                </div>
-                <p id="branch-feedback" class="inline-feedback" role="status" hidden></p>
-                <section id="pending-merge-panel" class="pending-merge-panel" aria-label="Merge conflicts" hidden>
-                    <div class="pending-merge-heading">
-                        <div>
-                            <span class="section-kicker">MERGE IN PROGRESS</span>
-                            <h3>Resolve conflicts</h3>
-                        </div>
-                        <span id="pending-conflict-count" class="count-pill">0</span>
-                    </div>
-                    <div id="pending-conflicts" class="pending-conflicts"></div>
-                </section>
+                <label class="project-search-wrap"><span aria-hidden="true">⌕</span><input id="project-search" type="search" placeholder="Filter projects…"></label>
+                <div id="project-cards" class="project-cards" aria-live="polite"></div>
             </section>
 
-            <section class="stats-grid" aria-label="Project overview">
-                <article class="stat-card">
-                    <div class="stat-icon purple-icon" aria-hidden="true">⌘</div>
-                    <div><p>Total commits</p><strong id="stat-commits">—</strong></div>
-                    <span class="stat-caption">in this project</span>
-                </article>
-                <article class="stat-card">
-                    <div class="stat-icon blue-icon" aria-hidden="true">▤</div>
-                    <div><p>Workspace files</p><strong id="stat-files">—</strong></div>
-                    <span class="stat-caption">current snapshot</span>
-                </article>
-                <article class="stat-card stat-card-wide">
-                    <div class="stat-icon green-icon" aria-hidden="true">◉</div>
-                    <div class="latest-stat">
-                        <p>Latest commit</p>
-                        <strong id="stat-latest">No commits yet</strong>
-                    </div>
-                    <span id="stat-latest-date" class="stat-caption">Create your first commit</span>
-                </article>
-            </section>
-
-            <section class="workbench" aria-label="Project workspace">
-                <div class="editor-column">
-                    <article class="panel workspace-panel">
-                        <div class="panel-heading workspace-heading">
+            <div id="dashboard" class="dashboard" hidden>
+                <section id="view-overview" class="view-page is-active" data-page="overview">
+                    <section class="project-heading">
+                        <div class="project-heading-main">
+                            <div id="project-avatar" class="project-avatar" aria-hidden="true">T</div>
                             <div>
-                                <span class="section-kicker">WORKSPACE</span>
-                                <h2>Files <span id="file-count" class="count-pill">0</span></h2>
-                            </div>
-                            <button id="new-file-button" class="button button-small button-secondary" type="button">
-                                <span aria-hidden="true">+</span> New file
-                            </button>
-                        </div>
-                        <div id="file-list" class="file-list" aria-label="Project files"></div>
-                    </article>
-
-                    <article class="panel editor-panel">
-                        <div class="editor-toolbar">
-                            <div class="editor-file-meta">
-                                <span class="file-type-mark" aria-hidden="true">{ }</span>
-                                <div class="editor-path-wrap">
-                                    <div id="editor-path" class="editor-path">No file selected</div>
-                                    <div id="editor-state" class="editor-state">Choose a file to view or edit</div>
+                                <div class="project-title-line">
+                                    <h1 id="project-name">Project</h1>
+                                    <span class="project-visibility"><span></span> LOCAL</span>
                                 </div>
-                            </div>
-                            <div class="editor-actions">
-                                <button id="delete-file-button" class="icon-button editor-icon-button" type="button"
-                                        aria-label="Delete file" title="Delete file" disabled>⌫</button>
-                                <button id="save-file-button" class="button button-small button-primary" type="button"
-                                        disabled>Save changes</button>
+                                <p id="project-description">Your local version-controlled workspace.</p>
                             </div>
                         </div>
-                        <div class="editor-body">
-                            <div id="line-numbers" class="line-numbers" aria-hidden="true">1</div>
-                            <textarea id="code-editor" aria-label="File contents" spellcheck="false"
-                                      placeholder="Select a file from the explorer to start editing."
-                                      disabled></textarea>
+                        <div class="overview-heading-actions">
+                            <div class="project-created"><span class="mini-icon" aria-hidden="true">◷</span><span id="project-created-at">Created recently</span></div>
+                            <button id="delete-project-button" class="text-button danger-text" type="button" disabled>Delete project</button>
                         </div>
-                    </article>
-                </div>
+                    </section>
+                    <div class="page-heading compact-page-heading"><div><span class="section-kicker">PROJECT OVERVIEW</span><h2>At a glance</h2></div></div>
+                    <section class="stats-grid" aria-label="Project overview">
+                        <article class="stat-card"><div class="stat-icon purple-icon" aria-hidden="true">⌘</div><div><p>Total commits</p><strong id="stat-commits">—</strong></div><span class="stat-caption">active history</span></article>
+                        <article class="stat-card"><div class="stat-icon blue-icon" aria-hidden="true">▤</div><div><p>Workspace files</p><strong id="stat-files">—</strong></div><span class="stat-caption">current workspace</span></article>
+                        <article class="stat-card stat-card-wide"><div class="stat-icon green-icon" aria-hidden="true">◉</div><div class="latest-stat"><p>Latest commit</p><strong id="stat-latest">No commits yet</strong></div><span id="stat-latest-date" class="stat-caption">Create your first commit</span></article>
+                    </section>
+                    <section class="overview-grid">
+                        <article class="panel overview-branch-card">
+                            <div class="panel-heading"><div><span class="section-kicker">CURRENT BRANCH</span><h2>Workspace status</h2></div><button class="text-button" type="button" data-go-view="branches">Manage branches →</button></div>
+                            <div class="overview-branch-content"><span class="branch-glyph">⑂</span><div><strong id="overview-branch-name">Loading branch…</strong><span id="overview-head-id" class="branch-head-label">HEAD —</span></div></div>
+                            <div class="health-summary"><span id="overview-health-dot" class="connection-dot is-online"></span><span id="overview-health-text">API status is available in the sidebar.</span></div>
+                        </article>
+                        <article class="panel recent-panel overview-recent-panel">
+                            <div class="panel-heading"><div><span class="section-kicker">PROJECT ACTIVITY</span><h2>Recent commits <span id="recent-count" class="history-count">0</span></h2></div><button class="text-button" type="button" data-go-view="history">View history →</button></div>
+                            <div id="recent-commits" class="recent-commits"></div>
+                        </article>
+                    </section>
+                </section>
 
-                <div class="activity-column">
-                    <article class="panel commit-panel">
-                        <div class="panel-heading">
-                            <div>
-                                <span class="section-kicker">SAVE A CHECKPOINT</span>
-                                <h2>Commit changes</h2>
-                            </div>
-                            <span class="commit-mark" aria-hidden="true">●</span>
+                <section id="view-explorer" class="view-page" data-page="explorer" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">PROJECT WORKSPACE</span><h1>Explorer</h1><p>Browse, edit, and save files in this project.</p></div><button id="new-file-button" class="button button-primary" type="button"><span aria-hidden="true">+</span> New file</button></div>
+                    <section class="explorer-layout">
+                        <article class="panel workspace-panel explorer-files-panel">
+                            <div class="panel-heading workspace-heading"><div><span class="section-kicker">PROJECT FILES</span><h2>Files <span id="file-count" class="count-pill">0</span></h2></div></div>
+                            <div id="file-list" class="file-list" aria-label="Project files"></div>
+                        </article>
+                        <div class="explorer-editor-column">
+                            <article class="panel editor-panel">
+                                <div class="editor-toolbar">
+                                    <div class="editor-file-meta"><span class="file-type-mark" aria-hidden="true">{ }</span><div class="editor-path-wrap"><div id="editor-path" class="editor-path">No file selected</div><div id="editor-state" class="editor-state">Choose a file to view or edit</div></div></div>
+                                    <div class="editor-actions"><button id="delete-file-button" class="icon-button editor-icon-button" type="button" aria-label="Delete file" title="Delete file" disabled>⌫</button><button id="save-file-button" class="button button-small button-primary" type="button" disabled>Save changes</button></div>
+                                </div>
+                                <div class="editor-body"><div id="line-numbers" class="line-numbers" aria-hidden="true">1</div><textarea id="code-editor" aria-label="File contents" spellcheck="false" placeholder="Select a file from the explorer to start editing." disabled></textarea></div>
+                            </article>
+                            <article class="panel commit-panel">
+                                <div class="panel-heading"><div><span class="section-kicker">SAVE A CHECKPOINT</span><h2>Commit changes</h2></div><span class="commit-mark" aria-hidden="true">●</span></div>
+                                <label class="field-label" for="commit-message">Commit message</label>
+                                <textarea id="commit-message" class="commit-input" maxlength="500" placeholder="Describe what changed…" rows="3"></textarea>
+                                <label class="field-label author-field-label" for="commit-author">Author <span>optional</span></label>
+                                <input id="commit-author" class="commit-author-input" maxlength="120" autocomplete="name" placeholder="Name recorded on this commit">
+                                <div class="commit-footer"><span class="commit-hint">Author is also recorded on merges; older commits may show “Not recorded”.</span><button id="commit-button" class="button button-primary commit-button" type="button" disabled><span aria-hidden="true">⌁</span> Commit</button></div>
+                                <p id="commit-feedback" class="inline-feedback" role="status" hidden></p>
+                            </article>
                         </div>
-                        <label class="field-label" for="commit-message">Commit message</label>
-                        <textarea id="commit-message" class="commit-input" maxlength="500"
-                                  placeholder="Describe what changed…" rows="3"></textarea>
-                        <label class="field-label author-field-label" for="commit-author">Author <span>optional</span></label>
-                        <input id="commit-author" class="commit-author-input" maxlength="120"
-                               autocomplete="name" placeholder="Name recorded on this commit">
-                        <div class="commit-footer">
-                            <span class="commit-hint">Author is also recorded on merges; older commits may show “Not recorded”.</span>
-                            <button id="commit-button" class="button button-primary commit-button" type="button" disabled>
-                                <span aria-hidden="true">⌁</span> Commit
-                            </button>
-                        </div>
-                        <p id="commit-feedback" class="inline-feedback" role="status" hidden></p>
-                    </article>
+                        <aside class="panel file-context-panel">
+                            <div class="panel-heading"><div><span class="section-kicker">CONTEXT</span><h2>File details</h2></div></div>
+                            <div id="file-context" class="file-context"><p>Select a file to inspect its metadata.</p></div>
+                            <div class="file-context-divider"></div>
+                            <div class="panel-heading context-heading"><div><span class="section-kicker">WORKSPACE</span><h2>Current branch</h2></div></div>
+                            <div id="explorer-branch-context" class="file-context"><p>Loading branch status…</p></div>
+                        </aside>
+                    </section>
+                </section>
 
-                    <article class="panel recent-panel">
-                        <div class="panel-heading">
-                            <div>
-                                <span class="section-kicker">PROJECT ACTIVITY</span>
-                                <h2>Recent commits</h2>
-                            </div>
-                            <span class="history-count" id="recent-count">0</span>
-                        </div>
-                        <div id="recent-commits" class="recent-commits"></div>
-                    </article>
-                </div>
-            </section>
+                <section id="view-history" class="view-page" data-page="history" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">VERSION CONTROL</span><h1>Commit History</h1><p>Browse snapshots, inspect commit details, or restore a version.</p></div><label class="view-search"><span>⌕</span><input id="history-search" type="search" placeholder="Filter commit messages…"></label></div>
+                    <section class="history-layout"><div class="panel history-panel"><div id="history-list" class="history-list"></div></div><aside id="history-detail" class="panel history-detail"><div class="graph-details-empty">Select a commit to inspect its metadata and changed files.</div></aside></section>
+                </section>
 
-            <section class="panel graph-panel" aria-label="Visual commit graph">
-                <div class="panel-heading graph-heading">
-                    <div>
-                        <span class="section-kicker">COMMIT TOPOLOGY</span>
-                        <h2>Visual history</h2>
-                        <p class="panel-subtitle">Branches, parent links, merge points, and HEAD references.</p>
-                    </div>
-                    <div class="graph-controls" aria-label="Graph zoom controls">
-                        <button id="graph-zoom-out" class="icon-button compact" type="button"
-                                aria-label="Zoom out graph" title="Zoom out">−</button>
-                        <button id="graph-zoom-reset" class="graph-zoom-label" type="button"
-                                aria-label="Reset graph zoom">100%</button>
-                        <button id="graph-zoom-in" class="icon-button compact" type="button"
-                                aria-label="Zoom in graph" title="Zoom in">+</button>
-                    </div>
-                </div>
-                <div id="graph-branches" class="graph-branches" aria-label="Branch references"></div>
-                <div class="graph-layout">
-                    <div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Scrollable commit graph">
-                        <div id="graph-canvas" class="graph-canvas">
-                            <svg id="graph-edges" class="graph-edges" aria-hidden="true"></svg>
-                            <div id="graph-rows" class="graph-rows"></div>
-                        </div>
-                    </div>
-                    <aside id="graph-details" class="graph-details" aria-label="Commit details" aria-live="polite">
-                        <div class="graph-details-empty">Select a commit node to inspect its metadata and changes.</div>
-                    </aside>
-                </div>
-                <p id="graph-status" class="graph-status" role="status" hidden></p>
-            </section>
+                <section id="view-graph" class="view-page" data-page="graph" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">VERSION CONTROL</span><h1>Visual Commit Graph</h1><p>Inspect branch references, parent relationships, and merge points.</p></div><div class="graph-controls" aria-label="Graph zoom controls"><button id="graph-zoom-out" class="icon-button compact" type="button" aria-label="Zoom out graph" title="Zoom out">−</button><button id="graph-zoom-reset" class="graph-zoom-label" type="button" aria-label="Reset graph zoom">100%</button><button id="graph-zoom-in" class="icon-button compact" type="button" aria-label="Zoom in graph" title="Zoom in">+</button></div></div>
+                    <section class="panel graph-panel" aria-label="Visual commit graph"><div id="graph-branches" class="graph-branches" aria-label="Branch references"></div><div class="graph-layout"><div id="graph-scroll" class="graph-scroll" tabindex="0" aria-label="Scrollable commit graph"><div id="graph-canvas" class="graph-canvas"><svg id="graph-edges" class="graph-edges" aria-hidden="true"></svg><div id="graph-rows" class="graph-rows"></div></div></div><aside id="graph-details" class="graph-details" aria-label="Commit details" aria-live="polite"><div class="graph-details-empty">Select a commit node to inspect its metadata and changes.</div></aside></div><p id="graph-status" class="graph-status" role="status" hidden></p></section>
+                </section>
 
-            <section class="panel history-panel">
-                <div class="panel-heading history-heading">
-                    <div>
-                        <span class="section-kicker">VERSION CONTROL</span>
-                        <h2>Commit history</h2>
-                        <p class="panel-subtitle">Browse snapshots, restore a version, or compare any two commits.</p>
-                    </div>
-                    <div class="compare-controls">
-                        <label>
-                            <span>From</span>
-                            <select id="compare-from" aria-label="Compare from commit" disabled>
-                                <option value="">Select commit</option>
-                            </select>
-                        </label>
-                        <span class="compare-arrow" aria-hidden="true">→</span>
-                        <label>
-                            <span>To</span>
-                            <select id="compare-to" aria-label="Compare to commit" disabled>
-                                <option value="">Select commit</option>
-                            </select>
-                        </label>
-                        <button id="compare-button" class="button button-secondary button-small" type="button" disabled>
-                            Compare
-                        </button>
-                    </div>
-                </div>
-                <div id="history-list" class="history-list"></div>
-                <div id="diff-panel" class="diff-panel" hidden>
-                    <div class="diff-heading">
-                        <div>
-                            <span class="section-kicker">COMPARISON</span>
-                            <h3 id="diff-title">Changes between commits</h3>
-                        </div>
-                        <button id="close-diff-button" class="icon-button compact" type="button"
-                                aria-label="Close comparison">×</button>
-                    </div>
-                    <div id="diff-summary" class="diff-summary"></div>
-                    <div id="diff-files" class="diff-files"></div>
-                </div>
-            </section>
+                <section id="view-branches" class="view-page" data-page="branches" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">VERSION CONTROL</span><h1>Branches</h1><p>Switch working context and manage independent lines of development.</p></div></div>
+                    <section class="panel branch-panel" aria-label="Branch controls">
+                        <div class="branch-toolbar"><div class="branch-current"><span class="section-kicker">CURRENT BRANCH</span><label class="sr-only" for="branch-selector">Current branch</label><select id="branch-selector" aria-label="Current branch"></select><button id="checkout-branch-button" class="button button-secondary button-small" type="button" disabled>Checkout</button><button id="delete-branch-button" class="text-button danger-text" type="button" disabled>Delete</button></div><form id="create-branch-form" class="branch-create-form"><label class="sr-only" for="new-branch-name">New branch name</label><input id="new-branch-name" name="name" maxlength="120" required placeholder="New branch name" autocomplete="off"><button id="create-branch-button" class="button button-secondary button-small" type="submit">Create branch</button></form></div>
+                        <p id="branch-feedback" class="inline-feedback" role="status" hidden></p>
+                        <div id="branch-list" class="branch-list" aria-live="polite"></div>
+                    </section>
+                </section>
 
-            <footer class="app-footer">
-                <span>Trace</span><span class="footer-divider">·</span>
-                <span>Snapshots stored locally</span><span class="footer-spacer"></span>
-                <span id="footer-project-id"></span>
-            </footer>
+                <section id="view-merge" class="view-page" data-page="merge" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">VERSION CONTROL</span><h1>Merge Center</h1><p>Merge a source branch into the checked-out target and resolve conflicts explicitly.</p></div></div>
+                    <section class="panel merge-center-panel">
+                        <div class="branch-merge-label"><span class="section-kicker">MERGE INTO CURRENT BRANCH</span><span id="branch-head-label" class="branch-head-label">No branch selected</span></div>
+                        <form id="merge-branch-form" class="merge-form"><label class="sr-only" for="merge-source-branch">Source branch</label><select id="merge-source-branch" required aria-label="Source branch"></select><label class="sr-only" for="merge-message">Merge commit message</label><input id="merge-message" maxlength="500" required autocomplete="off" placeholder="Merge commit message"><button id="merge-branch-button" class="button button-primary button-small" type="submit" disabled>Merge</button></form>
+                        <p id="merge-feedback" class="inline-feedback" role="status" hidden></p>
+                        <section id="pending-merge-panel" class="pending-merge-panel" aria-label="Merge conflicts" hidden><div class="pending-merge-heading"><div><span class="section-kicker">MERGE IN PROGRESS</span><h3>Resolve conflicts</h3></div><span id="pending-conflict-count" class="count-pill">0</span></div><div id="pending-conflicts" class="pending-conflicts"></div></section>
+                        <div id="merge-empty-state" class="panel-empty"><span class="empty-state-icon">⇄</span><strong>Ready to merge</strong><p>Choose a source branch above. The target must be the current branch and the working tree must be clean.</p></div>
+                    </section>
+                </section>
+
+                <section id="view-compare" class="view-page" data-page="compare" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">VERSION CONTROL</span><h1>Compare &amp; Diff</h1><p>Compare snapshots and inspect file-level changes.</p></div></div>
+                    <section class="panel history-panel"><div class="compare-toolbar"><div class="compare-controls"><label><span>From</span><select id="compare-from" aria-label="Compare from commit" disabled><option value="">Select commit</option></select></label><span class="compare-arrow" aria-hidden="true">→</span><label><span>To</span><select id="compare-to" aria-label="Compare to commit" disabled><option value="">Select commit</option></select></label><button id="compare-button" class="button button-secondary button-small" type="button" disabled>Compare</button></div></div><div id="diff-panel" class="diff-panel"><div class="diff-heading"><div><span class="section-kicker">COMPARISON</span><h3 id="diff-title">Changes between commits</h3></div><button id="close-diff-button" class="icon-button compact" type="button" aria-label="Close comparison">×</button></div><div id="diff-summary" class="diff-summary"></div><div id="diff-files" class="diff-files"><div class="history-empty">Select two commits to compare.</div></div></div></section>
+                </section>
+
+                <section id="view-ai" class="view-page" data-page="ai" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">AI WORKSPACE · OPTIONAL</span><h1>AI Workspace</h1><p>Contextual suggestions grounded in project data. Review outputs before acting.</p></div><span id="ai-status" class="ai-status">Checking…</span></div>
+                    <section class="ai-layout">
+                        <nav class="ai-tool-nav" aria-label="AI tools">
+                            <button class="ai-tool-tab is-active" type="button" data-ai-tab="ai-commit"><span>✳</span><span><strong>Commit Generator</strong><small>Suggest a message</small></span></button>
+                            <button class="ai-tool-tab" type="button" data-ai-tab="ai-review"><span>⌕</span><span><strong>Code Review</strong><small>Review changed code</small></span></button>
+                            <button class="ai-tool-tab" type="button" data-ai-tab="ai-explain"><span>◷</span><span><strong>Change Explainer</strong><small>Explain a commit</small></span></button>
+                            <button class="ai-tool-tab" type="button" data-ai-tab="ai-merge"><span>⇄</span><span><strong>Merge Assistant</strong><small>Help with conflicts</small></span></button>
+                            <button class="ai-tool-tab" type="button" data-ai-tab="ai-project"><span>⌘</span><span><strong>Project Assistant</strong><small>Ask about your code</small></span></button>
+                        </nav>
+                        <article class="panel ai-workspace-panel">
+                            <p class="ai-disclaimer">AI suggestions are generated externally from the selected local context. They are not verified analysis, may be wrong, and never create commits or modify files automatically.</p>
+                            <section class="ai-tool-view is-active" data-ai-view="ai-commit">
+                                <div class="ai-tool-title"><span class="section-kicker">WORKING TREE</span><h2>Commit message generator</h2><p>Summarize real changes against the active branch HEAD. The result is inserted into the commit editor for review.</p></div>
+                                <div class="ai-control-row ai-primary-control"><label class="ai-check"><input id="ai-conventional" type="checkbox"> Use Conventional Commit format</label><button id="ai-commit-message-button" class="button button-primary" type="button" disabled>Generate suggestion</button></div>
+                            </section>
+                            <section class="ai-tool-view" data-ai-view="ai-review" hidden>
+                                <div class="ai-tool-title"><span class="section-kicker">EVIDENCE-BASED SUGGESTIONS</span><h2>AI code review</h2><p>Findings are checked against supplied paths and source excerpts. This is not static analysis.</p></div>
+                                <div class="ai-control-row ai-primary-control"><select id="ai-review-commit" aria-label="Review working tree or a commit" disabled><option value="">Uncommitted working tree</option></select><button id="ai-review-button" class="button button-primary" type="button" disabled>Review changes</button></div>
+                            </section>
+                            <section class="ai-tool-view" data-ai-view="ai-explain" hidden>
+                                <div class="ai-tool-title"><span class="section-kicker">COMMIT CONTEXT</span><h2>Change explainer</h2><p>Explain a commit using its metadata, first-parent comparison, and affected files.</p></div>
+                                <div class="ai-control-row ai-primary-control"><select id="ai-explain-commit" aria-label="Commit to explain" disabled><option value="">Select commit</option></select><button id="ai-explain-button" class="button button-primary" type="button" disabled>Explain commit</button></div>
+                            </section>
+                            <section class="ai-tool-view" data-ai-view="ai-merge" hidden>
+                                <div class="ai-tool-title"><span class="section-kicker">PENDING MERGE</span><h2>Merge assistant</h2><p>Start from an unresolved UTF-8 text conflict in Merge Center. Suggestions are never applied without your explicit approval.</p></div>
+                                <button class="button button-secondary" type="button" data-go-view="merge">Open Merge Center</button>
+                            </section>
+                            <section class="ai-tool-view" data-ai-view="ai-project" hidden>
+                                <div class="ai-tool-title"><span class="section-kicker">PROJECT CONTEXT</span><h2>Project assistant</h2><p>Ask a question using workspace structure and only the source files you select below.</p></div>
+                                <label class="field-label ai-label" for="ai-question">Question</label><textarea id="ai-question" class="ai-question" maxlength="4000" rows="4" placeholder="Ask a question grounded in the current project…"></textarea>
+                                <label class="field-label ai-label" for="ai-context-files">Include current files <span>(optional, select up to 10)</span></label><select id="ai-context-files" class="ai-context-files" multiple aria-label="Project files to include"></select>
+                                <div class="ai-control-row ai-primary-control"><span class="ai-small-note">Only selected file contents are sent with the project structure.</span><button id="ai-ask-button" class="button button-primary" type="button" disabled>Ask Trace AI</button></div>
+                            </section>
+                            <div id="ai-output" class="ai-output" role="status" aria-live="polite" hidden></div>
+                        </article>
+                    </section>
+                </section>
+
+                <section id="view-settings" class="view-page" data-page="settings" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">SYSTEM</span><h1>Settings</h1><p>Application status and optional provider configuration.</p></div></div>
+                    <div class="settings-grid">
+                        <article class="panel settings-card"><div class="panel-heading"><div><span class="section-kicker">AI PROVIDER</span><h2>Connection status</h2></div></div><div class="settings-content"><div class="settings-row"><span>Availability</span><strong id="settings-ai-state">Checking…</strong></div><div class="settings-row"><span>Provider type</span><strong id="settings-ai-provider">OpenAI-compatible</strong></div><div class="settings-row"><span>Model</span><strong id="settings-ai-model">Not configured</strong></div><div class="settings-row"><span>API key</span><strong>Never displayed</strong></div><p class="settings-note">Configure TRACE_AI_ENABLED, TRACE_AI_BASE_URL, TRACE_AI_API_KEY, TRACE_AI_MODEL, and TRACE_AI_TIMEOUT_SECONDS in the server environment. Restart Trace to apply changes. Keys are not stored or displayed in this dashboard.</p></div></article>
+                        <article class="panel settings-card"><div class="panel-heading"><div><span class="section-kicker">GENERAL</span><h2>Local workspace</h2></div></div><div class="settings-content"><div class="settings-row"><span>Backend</span><strong id="settings-api-state">Checking…</strong></div><div class="settings-row"><span>Storage mode</span><strong>Local filesystem</strong></div><div class="settings-row"><span>Version control engine</span><strong>Trace custom engine</strong></div><p class="settings-note">Project, branch, commit and merge operations are available independently of AI configuration.</p></div></article>
+                    </div>
+                </section>
+
+                <section id="view-about" class="view-page" data-page="about" hidden>
+                    <div class="page-heading"><div><span class="section-kicker">SYSTEM</span><h1>About Trace</h1><p>A lightweight, local-first version-control workspace.</p></div></div>
+                    <article class="panel about-card"><div class="about-mark">T</div><h2>Trace</h2><p>Trace stores project history in immutable SHA-256 snapshots and presents branches, commits, comparisons, and merges in a visual developer workspace.</p><div class="about-facts"><span>Java 21</span><span>Spring Boot</span><span>H2</span><span>Vanilla JavaScript</span></div><p class="about-note">Optional AI features are configured by the operator and use an OpenAI-compatible provider. Trace does not include credentials.</p></article>
+                </section>
+            </div>
         </div>
     </main>
 </div>
 
 <dialog id="project-dialog" class="modal">
     <form id="project-form">
-        <div class="modal-heading">
-            <div><span class="section-kicker">NEW WORKSPACE</span><h2>Create a project</h2></div>
-            <button class="icon-button compact" type="button" data-close-dialog="project-dialog"
-                    aria-label="Close dialog">×</button>
-        </div>
-        <label class="field-label" for="project-name-input">Project name</label>
-        <input id="project-name-input" name="name" maxlength="120" required autocomplete="off"
-               placeholder="e.g. Campus Portal">
-        <label class="field-label" for="project-description-input">Description <span>(optional)</span></label>
-        <textarea id="project-description-input" name="description" maxlength="2000" rows="3"
-                  placeholder="What are you building?"></textarea>
-        <p id="project-form-error" class="form-error" role="alert" hidden></p>
-        <div class="modal-actions">
-            <button class="button button-secondary" type="button" data-close-dialog="project-dialog">Cancel</button>
-            <button id="create-project-submit" class="button button-primary" type="submit">Create project</button>
-        </div>
+        <div class="modal-heading"><div><span class="section-kicker">NEW WORKSPACE</span><h2>Create a project</h2></div><button class="icon-button compact" type="button" data-close-dialog="project-dialog" aria-label="Close dialog">×</button></div>
+        <label class="field-label" for="project-name-input">Project name</label><input id="project-name-input" name="name" maxlength="120" required autocomplete="off" placeholder="e.g. Campus Portal">
+        <label class="field-label" for="project-description-input">Description <span>(optional)</span></label><textarea id="project-description-input" name="description" maxlength="2000" rows="3" placeholder="What are you building?"></textarea>
+        <p id="project-form-error" class="form-error" role="alert" hidden></p><div class="modal-actions"><button class="button button-secondary" type="button" data-close-dialog="project-dialog">Cancel</button><button id="create-project-submit" class="button button-primary" type="submit">Create project</button></div>
     </form>
 </dialog>
-
 <dialog id="file-dialog" class="modal">
     <form id="file-form">
-        <div class="modal-heading">
-            <div><span class="section-kicker">PROJECT WORKSPACE</span><h2>Create a file</h2></div>
-            <button class="icon-button compact" type="button" data-close-dialog="file-dialog"
-                    aria-label="Close dialog">×</button>
-        </div>
-        <label class="field-label" for="file-path-input">Relative file path</label>
-        <input id="file-path-input" name="path" maxlength="1000" required autocomplete="off"
-               placeholder="src/README.md">
-        <p class="field-help">Use forward slashes for folders, for example <code>src/main.java</code>.</p>
-        <label class="field-label" for="file-content-input">Initial content</label>
-        <textarea id="file-content-input" name="content" rows="8" spellcheck="false"
-                  placeholder="Start writing…"></textarea>
-        <p id="file-form-error" class="form-error" role="alert" hidden></p>
-        <div class="modal-actions">
-            <button class="button button-secondary" type="button" data-close-dialog="file-dialog">Cancel</button>
-            <button id="create-file-submit" class="button button-primary" type="submit">Create file</button>
-        </div>
+        <div class="modal-heading"><div><span class="section-kicker">PROJECT WORKSPACE</span><h2>Create a file</h2></div><button class="icon-button compact" type="button" data-close-dialog="file-dialog" aria-label="Close dialog">×</button></div>
+        <label class="field-label" for="file-path-input">Relative file path</label><input id="file-path-input" name="path" maxlength="1000" required autocomplete="off" placeholder="src/README.md">
+        <p class="field-help">Use forward slashes for folders, for example <code>src/components/App.java</code>.</p>
+        <label class="field-label" for="file-content-input">Initial content</label><textarea id="file-content-input" name="content" rows="7" placeholder="Start writing…"></textarea>
+        <p id="file-form-error" class="form-error" role="alert" hidden></p><div class="modal-actions"><button class="button button-secondary" type="button" data-close-dialog="file-dialog">Cancel</button><button id="create-file-submit" class="button button-primary" type="submit">Create file</button></div>
     </form>
 </dialog>
-
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

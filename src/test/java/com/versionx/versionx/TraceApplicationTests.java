@@ -2,11 +2,16 @@ package com.versionx.versionx;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.versionx.dto.CommitRequest;
+import com.versionx.dto.ProjectFileRequest;
+import com.versionx.dto.ProjectRequest;
 import com.versionx.repository.ProjectRepository;
 import com.versionx.repository.PendingMergeRepository;
 import com.versionx.repository.SnapshotFileRepository;
 import com.versionx.repository.VersionCommitRepository;
 import com.versionx.service.ProjectService;
+import com.versionx.service.CommitService;
+import com.versionx.service.AIContextBuilder;
 import com.versionx.service.SnapshotStorageService;
 import com.versionx.service.WorkspaceService;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +23,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
@@ -27,7 +34,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -66,6 +78,12 @@ class TraceApplicationTests {
 
     @Autowired
     private ProjectService projectService;
+
+    @Autowired
+    private CommitService commitService;
+
+    @Autowired
+    private AIContextBuilder aiContextBuilder;
 
     @Autowired
     private WorkspaceService workspaceService;
@@ -110,6 +128,63 @@ class TraceApplicationTests {
         org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.OK, response.getStatusCode());
         org.junit.jupiter.api.Assertions.assertNotNull(response.getBody());
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("\"status\":\"UP\""));
+    }
+
+    @Test
+    void aiIsDisabledByDefaultWithoutAffectingCoreEndpoints() throws Exception {
+        mockMvc.perform(get("/api/ai/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false))
+                .andExpect(jsonPath("$.configured").value(false));
+
+        mockMvc.perform(get("/api/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
+        mockMvc.perform(post("/api/projects/999/ai/commit-message")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"conventional":true}
+                                """))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.message").value(containsString("AI assistance is disabled")));
+    }
+
+    @Test
+    void aiWorkingTreeContextUsesRealWorkspaceAndCommitSnapshotChanges() {
+        var project = projectService.create(new ProjectRequest("AI context project", "Test actual context"));
+        workspaceService.create(project.id(), new ProjectFileRequest(
+                "src/Example.java", "class Example { String value = \"before\"; }"
+        ));
+        commitService.create(project.id(), new CommitRequest("Add example", null));
+        workspaceService.update(project.id(), "src/Example.java", new ProjectFileRequest(
+                "src/Example.java", "class Example { String value = \"after\"; }"
+        ));
+
+        AIContextBuilder.AnalysisContext context = aiContextBuilder.workingTree(project.id());
+
+        org.junit.jupiter.api.Assertions.assertTrue(context.json().contains("\"changeType\":\"MODIFIED\""));
+        org.junit.jupiter.api.Assertions.assertTrue(context.json().contains("class Example"));
+        org.junit.jupiter.api.Assertions.assertTrue(context.json().contains("\"path\":\"src/Example.java\""));
+    }
+
+    @Test
+    void projectAssistantContextDoesNotIncludeFilesFromAnotherProject() {
+        var selectedProject = projectService.create(new ProjectRequest("Selected project", "Selected context"));
+        var otherProject = projectService.create(new ProjectRequest("Other project", "Must remain private"));
+        workspaceService.create(selectedProject.id(), new ProjectFileRequest(
+                "src/Selected.java", "class Selected { String marker = \"selected-only\"; }"
+        ));
+        workspaceService.create(otherProject.id(), new ProjectFileRequest(
+                "src/Other.java", "class Other { String marker = \"other-project-secret\"; }"
+        ));
+
+        var selectedContext = aiContextBuilder.project(selectedProject.id(), List.of("src/Selected.java"));
+
+        org.junit.jupiter.api.Assertions.assertTrue(selectedContext.json().contains("selected-only"));
+        org.junit.jupiter.api.Assertions.assertTrue(selectedContext.json().contains("src/Selected.java"));
+        org.junit.jupiter.api.Assertions.assertFalse(selectedContext.json().contains("other-project-secret"));
+        org.junit.jupiter.api.Assertions.assertFalse(selectedContext.json().contains("src/Other.java"));
     }
 
     @Test
@@ -194,6 +269,8 @@ class TraceApplicationTests {
         );
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("Trace"));
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("/app.js"));
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("AI Workspace"));
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("Contextual suggestions grounded in project data"));
 
         ResponseEntity<String> script = testRestTemplate.getForEntity(
                 "http://localhost:" + port + "/app.js",
@@ -240,6 +317,82 @@ class TraceApplicationTests {
         mockMvc.perform(get("/api/projects/{projectId}/files/content", projectId)
                         .param("path", "docs/README.md"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void fileEndpointsPreserveEmptyUnicodeAndLargeUtf8Content() throws Exception {
+        String projectId = createProject("Content edge cases");
+        mockMvc.perform(post("/api/projects/{projectId}/files", projectId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fileJson("empty.txt", "")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.size").value(0))
+                .andExpect(jsonPath("$.contentHash").value(sha256("")));
+
+        String content = "東京 – café 🚀\n".repeat(25_000);
+        mockMvc.perform(post("/api/projects/{projectId}/files", projectId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fileJson("unicode/large.txt", content)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.size").value(content.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.contentHash").value(sha256(content)));
+
+        mockMvc.perform(get("/api/projects/{projectId}/files/content", projectId)
+                        .param("path", "unicode/large.txt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value(content));
+    }
+
+    @Test
+    void concurrentCommitsKeepUniqueIdsAndAValidParentChain() throws Exception {
+        String projectId = createProject("Concurrent commits");
+        createFile(projectId, "shared.txt", "same workspace content");
+        int commitCount = 4;
+        ExecutorService executor = Executors.newFixedThreadPool(commitCount);
+        try {
+            List<java.util.concurrent.Future<ResponseEntity<String>>> responses =
+                    java.util.stream.IntStream.range(0, commitCount)
+                            .mapToObj(index -> executor.submit(() -> {
+                                HttpHeaders headers = new HttpHeaders();
+                                headers.setContentType(MediaType.APPLICATION_JSON);
+                                String body = objectMapper.writeValueAsString(
+                                        new CommitRequest("Concurrent commit " + index, null)
+                                );
+                                return testRestTemplate.postForEntity(
+                                        "http://localhost:" + port + "/api/projects/" + projectId + "/commits",
+                                        new HttpEntity<>(body, headers),
+                                        String.class
+                                );
+                            }))
+                            .toList();
+
+            var commitIds = new HashSet<String>();
+            for (var responseFuture : responses) {
+                ResponseEntity<String> response = responseFuture.get(20, TimeUnit.SECONDS);
+                org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.CREATED, response.getStatusCode());
+                commitIds.add(objectMapper.readTree(response.getBody()).get("commitId").asText());
+            }
+            org.junit.jupiter.api.Assertions.assertEquals(commitCount, commitIds.size());
+            mockMvc.perform(get("/api/projects/{projectId}/commits", projectId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(commitCount));
+            JsonNode graph = objectMapper.readTree(mockMvc.perform(
+                            get("/api/projects/{projectId}/commits/graph", projectId))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString());
+            int rootCommits = 0;
+            for (JsonNode commit : graph.get("commits")) {
+                JsonNode parent = commit.get("firstParentCommitId");
+                if (parent == null || parent.isNull()) {
+                    rootCommits++;
+                } else {
+                    org.junit.jupiter.api.Assertions.assertTrue(commitIds.contains(parent.asText()));
+                }
+            }
+            org.junit.jupiter.api.Assertions.assertEquals(1, rootCommits);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -511,6 +664,12 @@ class TraceApplicationTests {
                     .andReturn().getResponse().getContentAsString();
             String pendingMergeId = objectMapper.readTree(conflictResponse).get("pendingMergeId").asText();
             org.junit.jupiter.api.Assertions.assertTrue(pendingMergeRepository.existsById(pendingMergeId));
+            AIContextBuilder.MergeContext aiMergeContext = aiContextBuilder.mergeConflict(
+                    Long.valueOf(projectId), main, "shared.txt"
+            );
+            org.junit.jupiter.api.Assertions.assertTrue(aiMergeContext.json().contains("feature branch"));
+            org.junit.jupiter.api.Assertions.assertTrue(aiMergeContext.json().contains("main branch"));
+            org.junit.jupiter.api.Assertions.assertTrue(aiMergeContext.json().contains("feature\\nmain\\n"));
 
             mockMvc.perform(get("/api/projects/{projectId}/branches/{branchId}/conflicts", projectId, main))
                     .andExpect(status().isOk())

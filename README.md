@@ -29,6 +29,7 @@ Trace is intended as a learning and local-development tool, not a hosted collabo
 - Create and list branches, checkout branches, and delete eligible branches.
 - Fast-forward and three-way merge branches with two-parent merge commits when needed.
 - Persist merge conflicts in H2 and resolve them by choosing the source version, target version, or manual UTF-8 content.
+- Optionally connect an OpenAI-compatible chat-completions provider for commit-message suggestions, change explanations, evidence-checked AI review suggestions, merge-conflict assistance, and project questions.
 - Use a dark browser dashboard served by the Spring Boot application.
 - Check service availability at `GET /api/health`.
 
@@ -53,12 +54,64 @@ The backend uses a layered package structure:
 - `entity`: JPA persistence entities.
 - `repository`: Spring Data JPA repositories.
 - `service`: project, workspace, commit, branch, merge, graph, and storage logic.
+- `config`: optional AI provider configuration and environment-bound settings.
 - `exception`: domain exceptions and API error mapping.
 - `util`: SHA-256 and relative-path helpers.
 
 Static browser files are under `src/main/resources/static/`. H2 stores project, branch, commit, manifest, and pending-merge metadata. Workspace files and commit contents are stored locally on disk. The application uses a fixed set of in-process project lock stripes for state-changing file/version operations; this is not a distributed lock.
 
 See [docs/architecture.md](docs/architecture.md) for request and operation lifecycles.
+
+## Optional AI assistance
+
+AI is disabled by default and is not required for project creation, file management, commits, branches, or merges. When enabled, Trace sends only the bounded context needed for the requested action to the OpenAI-compatible endpoint configured by the operator. Do not enable a third-party provider for sensitive source code unless its data-handling terms are acceptable to you. The API key stays on the server and is never returned to the dashboard.
+
+Configure these environment variables before starting Trace:
+
+```powershell
+$env:TRACE_AI_ENABLED = "true"
+$env:TRACE_AI_BASE_URL = "https://api.groq.com/openai/v1"
+$env:TRACE_AI_API_KEY = "<your-provider-key>"
+$env:TRACE_AI_MODEL = "<Groq-supported-model-name>"
+$env:TRACE_AI_TIMEOUT_SECONDS = "30"
+.\mvnw.cmd spring-boot:run
+```
+
+`TRACE_AI_BASE_URL` accepts a provider root URL or an OpenAI-compatible `/v1` base URL. The example uses Groq's OpenAI-compatible endpoint; compatible providers can be configured through the same settings. The base URL, key, and model are read from server environment variables; no API credential is hardcoded. Keep credentials in the environment or a local secret manager; do not commit them.
+
+The dashboard offers:
+
+- A suggested commit message based on actual workspace-versus-HEAD changes. The developer can edit it; Trace never creates a commit from a suggestion.
+- A commit explanation based on commit metadata, first-parent comparison, and affected files.
+- AI review suggestions for changed code. Findings are labeled as AI-generated and are returned only when the file path and cited source evidence can be checked against the supplied source. This is not static analysis or a verified security audit.
+- Merge-conflict summaries and proposed text content for a real pending conflict. The proposal is never written automatically; the user must explicitly approve it, and Trace applies it through the existing merge-resolution API.
+- A project assistant grounded in the actual workspace file list, branch/commit metadata, and only the files explicitly selected by the user.
+
+AI routes:
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/api/ai/status` | Reports enabled/configured state and in-memory usage totals; never returns the API key |
+| `POST` | `/api/projects/{projectId}/ai/commit-message` | Suggests a message from working-tree changes; body: `{"conventional":true}` |
+| `POST` | `/api/projects/{projectId}/ai/review` | Reviews working changes, or a commit when `commitId` is supplied |
+| `POST` | `/api/projects/{projectId}/ai/explain` | Explains a selected commit; body: `{"commitId":"..."}` |
+| `POST` | `/api/projects/{projectId}/ai/merge-assist` | Suggests a resolution for a real pending text conflict; body: `{"branchId":"...","path":"src/App.java"}` |
+| `POST` | `/api/projects/{projectId}/ai/ask` | Answers a question using project metadata and selected files; body: `{"question":"What does this module do?","filePaths":["src/App.java"]}` |
+
+When AI is disabled, AI action routes return `503`; provider failures return `502`; oversized context returns `413`. Usage counters are process-local and reset when Trace restarts. AI outputs are suggestions, can be incorrect, and must be reviewed by a developer.
+
+Example requests:
+
+```powershell
+$base = "http://localhost:8080/api/projects/1/ai"
+Invoke-RestMethod -Method Post -Uri "$base/commit-message" -ContentType "application/json" -Body '{"conventional":true}'
+Invoke-RestMethod -Method Post -Uri "$base/review" -ContentType "application/json" -Body '{"commitId":null}'
+Invoke-RestMethod -Method Post -Uri "$base/explain" -ContentType "application/json" -Body '{"commitId":"<commit-id>"}'
+Invoke-RestMethod -Method Post -Uri "$base/merge-assist" -ContentType "application/json" -Body '{"branchId":"<target-branch-id>","path":"src/App.java"}'
+Invoke-RestMethod -Method Post -Uri "$base/ask" -ContentType "application/json" -Body '{"question":"What is in this file?","filePaths":["src/App.java"]}'
+```
+
+The merge-assist response contains `proposedContent`, but does not apply it. Approving a suggestion in the dashboard submits a normal `MANUAL` resolution to the existing branch conflict-resolution route.
 
 ## How the version-control engine works
 
@@ -242,9 +295,13 @@ For `SOURCE` or `TARGET`, `content` can be omitted:
 
 Conflict response fields include `path`, `conflictType`, `baseContent`, `sourceContent`, `targetContent`, `binary`, `resolved`, and `resolutionStrategy`. Manual resolution is text input; choose a side for binary snapshots.
 
+### Optional AI
+
+See [Optional AI assistance](#optional-ai-assistance) for configuration, endpoint request shapes, data-sharing notes, and response semantics. AI requests use the same project-scoped context and existing commit, graph, workspace, and pending-conflict services; AI does not replace the version-control engine.
+
 ### Errors and status codes
 
-The API uses standard success codes shown above. Common error statuses include `400` for invalid input/path or malformed JSON, `404` for missing projects/files/commits/branches, `409` for duplicate names and state conflicts (such as dirty checkout or unrelated histories), and `500` for storage failures.
+The API uses standard success codes shown above. Common error statuses include `400` for invalid input/path or malformed JSON, `404` for missing projects/files/commits/branches, `409` for duplicate names and state conflicts (such as dirty checkout or unrelated histories), `413` for an oversized AI context, `500` for storage failures, `502` for AI provider failures, and `503` when optional AI is disabled or not configured.
 
 ## Windows installation and setup
 
@@ -264,7 +321,7 @@ From the project directory in PowerShell:
 .\mvnw.cmd spring-boot:run
 ```
 
-Then open `http://localhost:8080/`. Check the health route at `http://localhost:8080/api/health`.
+Then open `http://localhost:8080/`. Check the health route at `http://localhost:8080/api/health`. By default, Trace binds to `127.0.0.1` so its unauthenticated local project APIs are not exposed to other network interfaces.
 
 The default configuration stores persistent H2 data under `./data/`, workspace files under `./workspace/projects/`, and immutable snapshots under `./storage/`. These runtime directories are excluded from Git. Configure alternate locations before starting:
 
@@ -275,7 +332,7 @@ $env:TRACE_SNAPSHOT_ROOT = ".\storage"
 .\mvnw.cmd spring-boot:run
 ```
 
-H2 console access is disabled by default. It can be enabled for local development with `$env:TRACE_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network.
+H2 console access is disabled by default. It can be enabled for local development with `$env:TRACE_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network. Do not change `server.address` to a non-loopback interface unless you have put suitable network access controls in place: Trace has no authentication.
 
 The `TRACE_*` variables are preferred. Existing `VERSIONX_*` variables and `versionx.*` storage property keys remain accepted for compatibility. The default database filename remains `versionx-db` so an existing local database continues to be used without moving or modifying it.
 
@@ -305,7 +362,7 @@ No screenshots are included yet. Add genuine captures of the running application
 
 ## Known limitations
 
-- Trace is local-first and has no authentication, remote hosting, or multi-user collaboration layer.
+- Trace is local-first and has no authentication, remote hosting, or multi-user collaboration layer. The default loopback bind limits network exposure but is not a substitute for authentication if the bind address is changed.
 - Project operation locking is process-local and does not coordinate multiple application instances.
 - Merge matching is path-based; rename detection is not implemented.
 - Three-way text merge is line-oriented and conservative, with an LCS matrix limit of one million cells; some large or ambiguous changes are reported as conflicts.
@@ -314,6 +371,7 @@ No screenshots are included yet. Add genuine captures of the running application
 - H2 is configured for a local persistent database by default, and Hibernate schema management is set to `update`; database migration tooling is not included.
 - Filesystem and database changes cannot be committed as one atomic transaction. The application uses compensating cleanup/restore attempts, but this is not a substitute for backups.
 - Snapshot content deduplication is not implemented.
+- AI suggestions require an operator-configured OpenAI-compatible service and network access. Context is bounded by file-count and size limits; oversized user-selected context is rejected. AI usage totals are in-memory only, and the model's conclusions are not guaranteed to be correct.
 
 ## Roadmap
 

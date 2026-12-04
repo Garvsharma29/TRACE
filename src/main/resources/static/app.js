@@ -8,6 +8,11 @@ const state = {
     graphZoom: 1,
     branches: [],
     pendingMerge: null,
+    aiStatus: null,
+    aiMergeSuggestions: new Map(),
+    currentView: "overview",
+    currentAITool: "ai-commit",
+    sidebarCollapsed: false,
     currentFile: null,
     originalContent: "",
     busy: new Set(),
@@ -18,6 +23,18 @@ const elements = {
     projectList: document.querySelector("#project-list"),
     dashboard: document.querySelector("#dashboard"),
     emptyProjectState: document.querySelector("#empty-project-state"),
+    projectsView: document.querySelector("#projects-view"),
+    projectCards: document.querySelector("#project-cards"),
+    projectSearch: document.querySelector("#project-search"),
+    mainViewport: document.querySelector("#main-viewport"),
+    globalSearch: document.querySelector("#global-search"),
+    globalProjectSelector: document.querySelector("#global-project-selector"),
+    breadcrumbView: document.querySelector("#breadcrumb-view"),
+    breadcrumbSeparatorProject: document.querySelector("#breadcrumb-separator-project"),
+    sidebar: document.querySelector("#sidebar"),
+    appShell: document.querySelector("#app-shell"),
+    sidebarToggle: document.querySelector("#sidebar-toggle"),
+    topbarApiLabel: document.querySelector("#topbar-api-label"),
     globalNotice: document.querySelector("#global-notice"),
     breadcrumbProject: document.querySelector("#breadcrumb-project"),
     projectName: document.querySelector("#project-name"),
@@ -25,7 +42,6 @@ const elements = {
     projectAvatar: document.querySelector("#project-avatar"),
     userAvatar: document.querySelector("#user-avatar"),
     projectCreatedAt: document.querySelector("#project-created-at"),
-    footerProjectId: document.querySelector("#footer-project-id"),
     healthIndicator: document.querySelector("#health-indicator"),
     healthLabel: document.querySelector("#health-label"),
     statCommits: document.querySelector("#stat-commits"),
@@ -53,6 +69,21 @@ const elements = {
     createBranchButton: document.querySelector("#create-branch-button"),
     branchHeadLabel: document.querySelector("#branch-head-label"),
     branchFeedback: document.querySelector("#branch-feedback"),
+    mergeFeedback: document.querySelector("#merge-feedback"),
+    mergeNavCount: document.querySelector("#merge-nav-count"),
+    branchList: document.querySelector("#branch-list"),
+    mergeEmptyState: document.querySelector("#merge-empty-state"),
+    overviewBranchName: document.querySelector("#overview-branch-name"),
+    overviewHeadId: document.querySelector("#overview-head-id"),
+    overviewHealthDot: document.querySelector("#overview-health-dot"),
+    overviewHealthText: document.querySelector("#overview-health-text"),
+    explorerBranchContext: document.querySelector("#explorer-branch-context"),
+    fileContext: document.querySelector("#file-context"),
+    historySearch: document.querySelector("#history-search"),
+    settingsAIState: document.querySelector("#settings-ai-state"),
+    settingsAIProvider: document.querySelector("#settings-ai-provider"),
+    settingsAIModel: document.querySelector("#settings-ai-model"),
+    settingsAPIState: document.querySelector("#settings-api-state"),
     mergeBranchForm: document.querySelector("#merge-branch-form"),
     mergeSourceBranch: document.querySelector("#merge-source-branch"),
     mergeMessage: document.querySelector("#merge-message"),
@@ -60,9 +91,22 @@ const elements = {
     pendingMergePanel: document.querySelector("#pending-merge-panel"),
     pendingConflictCount: document.querySelector("#pending-conflict-count"),
     pendingConflicts: document.querySelector("#pending-conflicts"),
+    aiStatus: document.querySelector("#ai-status"),
+    aiNavStatus: document.querySelector("#ai-nav-status"),
+    aiCommitMessageButton: document.querySelector("#ai-commit-message-button"),
+    aiConventional: document.querySelector("#ai-conventional"),
+    aiReviewCommit: document.querySelector("#ai-review-commit"),
+    aiReviewButton: document.querySelector("#ai-review-button"),
+    aiExplainCommit: document.querySelector("#ai-explain-commit"),
+    aiExplainButton: document.querySelector("#ai-explain-button"),
+    aiQuestion: document.querySelector("#ai-question"),
+    aiContextFiles: document.querySelector("#ai-context-files"),
+    aiAskButton: document.querySelector("#ai-ask-button"),
+    aiOutput: document.querySelector("#ai-output"),
     recentCommits: document.querySelector("#recent-commits"),
     recentCount: document.querySelector("#recent-count"),
     historyList: document.querySelector("#history-list"),
+    historyDetail: document.querySelector("#history-detail"),
     graphBranches: document.querySelector("#graph-branches"),
     graphScroll: document.querySelector("#graph-scroll"),
     graphCanvas: document.querySelector("#graph-canvas"),
@@ -160,6 +204,13 @@ function setApiStatus(online, message) {
     elements.healthIndicator.classList.toggle("is-offline", !online);
     elements.healthIndicator.classList.remove("is-pending");
     elements.healthLabel.textContent = message;
+    elements.topbarApiLabel.textContent = online ? "Connected" : "Offline";
+    elements.overviewHealthDot.classList.toggle("is-online", online);
+    elements.overviewHealthDot.classList.toggle("is-offline", !online);
+    elements.overviewHealthText.textContent = online
+        ? "Trace API is responding."
+        : "Trace API is unavailable. Version-control actions may fail.";
+    renderSettings();
 }
 
 function formatDate(value, options = { dateStyle: "medium", timeStyle: "short" }) {
@@ -183,10 +234,145 @@ function shortId(value, length = 8) {
     return value ? value.slice(0, length) : "—";
 }
 
+const VIEW_LABELS = {
+    overview: "Overview",
+    projects: "Projects",
+    explorer: "Explorer",
+    history: "Commit History",
+    graph: "Visual Commit Graph",
+    branches: "Branches",
+    merge: "Merge Center",
+    compare: "Compare & Diff",
+    ai: "AI Workspace",
+    settings: "Settings",
+    about: "About Trace"
+};
+
+function navigateToView(view, updateHistory = true) {
+    if (!VIEW_LABELS[view]) return;
+    state.currentView = view;
+    const showProjects = view === "projects";
+    const showSystemPage = view === "settings" || view === "about";
+    const showDashboard = !showProjects && (Boolean(state.project) || showSystemPage);
+    elements.projectsView.hidden = !showProjects;
+    elements.dashboard.hidden = !showDashboard;
+    elements.emptyProjectState.hidden = Boolean(state.project) || showProjects || showSystemPage;
+    elements.breadcrumbView.textContent = VIEW_LABELS[view];
+    elements.breadcrumbSeparatorProject.hidden = !state.project || showProjects || showSystemPage;
+    elements.breadcrumbProject.hidden = !state.project || showProjects || showSystemPage;
+    document.querySelectorAll(".view-page").forEach((page) => {
+        const active = page.dataset.page === view;
+        page.hidden = !active;
+        page.classList.toggle("is-active", active);
+    });
+    document.querySelectorAll(".nav-item[data-view]").forEach((button) => {
+        const active = button.dataset.view === view;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-current", active ? "page" : "false");
+    });
+    if (updateHistory) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("view", view);
+        window.history.replaceState({ view }, "", url);
+    }
+    if (view === "projects") renderProjectCards();
+    if (view === "branches") renderBranchList();
+    if (view === "settings") renderSettings();
+    if (view === "ai") setAITool(state.currentAITool);
+    applyGlobalSearch();
+    if (window.innerWidth <= 760) elements.appShell.classList.remove("mobile-nav-open");
+}
+
+function setAITool(tool) {
+    const valid = ["ai-commit", "ai-review", "ai-explain", "ai-merge", "ai-project"];
+    if (!valid.includes(tool)) return;
+    state.currentAITool = tool;
+    document.querySelectorAll("[data-ai-tab]").forEach((button) => {
+        const active = button.dataset.aiTab === tool;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-current", active ? "page" : "false");
+    });
+    document.querySelectorAll("[data-ai-view]").forEach((panel) => {
+        panel.hidden = panel.dataset.aiView !== tool;
+        panel.classList.toggle("is-active", panel.dataset.aiView === tool);
+    });
+}
+
+function renderSettings() {
+    const ai = state.aiStatus;
+    elements.settingsAIState.textContent = !ai
+        ? "Unavailable"
+        : ai.enabled && ai.configured ? "Connected/configured"
+            : ai.enabled ? "Configuration incomplete" : "Disabled";
+    elements.settingsAIProvider.textContent = ai?.provider || "OpenAI-compatible";
+    elements.settingsAIModel.textContent = ai?.model || "Not configured";
+    elements.settingsAPIState.textContent = elements.healthLabel.textContent;
+}
+
+function renderBranchList() {
+    elements.branchList.replaceChildren();
+    if (!state.branches.length) {
+        elements.branchList.append(element("div", "panel-empty", "No branch references are available yet."));
+        return;
+    }
+    for (const branch of state.branches) {
+        const row = element("article", "branch-list-row");
+        const main = element("div", "branch-list-main");
+        main.append(
+            element("span", `branch-list-icon${branch.active ? " is-active" : ""}`, "⑂"),
+            element("div", "branch-list-copy", "")
+        );
+        const name = element("strong", "branch-list-name", branch.name);
+        const head = element("span", "branch-list-head", branch.headCommitId
+            ? `HEAD ${shortId(branch.headCommitId)}`
+            : "No commits yet");
+        const flags = element("div", "branch-list-flags");
+        if (branch.defaultBranch) flags.append(element("span", "branch-flag", "DEFAULT"));
+        if (branch.active) flags.append(element("span", "branch-flag is-current", "CURRENT"));
+        const actions = element("div", "branch-list-actions");
+        if (!branch.active) {
+            const checkout = element("button", "button button-secondary button-small", "Checkout");
+            checkout.type = "button";
+            checkout.addEventListener("click", () => {
+                elements.branchSelector.value = branch.branchId;
+                checkoutBranch();
+            });
+            actions.append(checkout);
+        }
+        row.replaceChildren(main, flags, head, actions);
+        main.replaceChildren(element("span", `branch-list-icon${branch.active ? " is-active" : ""}`, "⑂"), name);
+        elements.branchList.append(row);
+    }
+}
+
+function applyGlobalSearch() {
+    const query = elements.globalSearch.value.trim().toLowerCase();
+    if (state.currentView === "projects") {
+        elements.projectSearch.value = query;
+        renderProjectCards();
+    } else if (state.currentView === "explorer") {
+        elements.fileList.querySelectorAll(".file-row").forEach((row) => {
+            row.hidden = query && !row.textContent.toLowerCase().includes(query);
+        });
+    } else if (state.currentView === "history") {
+        applyHistoryFilter();
+    } else if (state.currentView === "branches") {
+        elements.branchList.querySelectorAll(".branch-list-row").forEach((row) => {
+            row.hidden = query && !row.textContent.toLowerCase().includes(query);
+        });
+    } else if (state.currentView === "graph") {
+        elements.graphRows.querySelectorAll(".graph-row").forEach((row) => {
+            row.hidden = query && !row.textContent.toLowerCase().includes(query);
+        });
+    }
+}
+
 function renderProjectList() {
     elements.projectList.replaceChildren();
     if (state.projects.length === 0) {
         elements.projectList.append(element("p", "sidebar-loading", "No projects yet"));
+        renderProjectSelector();
+        renderProjectCards();
         return;
     }
 
@@ -205,6 +391,51 @@ function renderProjectList() {
         button.addEventListener("click", () => selectProject(project));
         elements.projectList.append(button);
     }
+    renderProjectSelector();
+    renderProjectCards();
+}
+
+function renderProjectSelector() {
+    const options = [new Option("Select project", "")];
+    for (const project of state.projects) {
+        options.push(new Option(project.name, String(project.id)));
+    }
+    elements.globalProjectSelector.replaceChildren(...options);
+    if (state.project) elements.globalProjectSelector.value = String(state.project.id);
+}
+
+function renderProjectCards() {
+    const query = elements.projectSearch.value.trim().toLowerCase();
+    const filtered = state.projects.filter((project) =>
+        `${project.name} ${project.description || ""}`.toLowerCase().includes(query)
+    );
+    elements.projectCards.replaceChildren();
+    if (!filtered.length) {
+        elements.projectCards.append(element("div", "project-cards-empty",
+            state.projects.length ? "No projects match your search." : "No projects yet. Create one to start versioning your work."));
+        return;
+    }
+    for (const project of filtered) {
+        const card = element("article", "panel project-card");
+        const heading = element("div", "project-card-heading");
+        heading.append(element("span", "project-card-icon", (project.name || "T").slice(0, 1).toUpperCase()));
+        const name = element("strong", "project-card-name", project.name);
+        const description = element("p", "project-card-description", project.description || "No description provided.");
+        const meta = element("span", "project-card-meta", `Created ${formatDate(project.createdAt, { dateStyle: "medium" })}`);
+        const actions = element("div", "project-card-actions");
+        const open = element("button", "button button-primary button-small", "Open project");
+        open.type = "button";
+        open.addEventListener("click", () => {
+            const current = state.projects.find((item) => item.id === project.id) || project;
+            selectProject(current).then(() => navigateToView("overview"));
+        });
+        const remove = element("button", "button button-secondary button-small", "Delete");
+        remove.type = "button";
+        remove.addEventListener("click", () => deleteProjectById(project));
+        actions.append(open, remove);
+        card.replaceChildren(heading, name, description, meta, actions);
+        elements.projectCards.append(card);
+    }
 }
 
 function renderProjectHeader() {
@@ -213,18 +444,25 @@ function renderProjectHeader() {
     elements.breadcrumbProject.textContent = name;
     elements.projectName.textContent = name;
     elements.projectAvatar.textContent = name.trim().charAt(0).toUpperCase() || "P";
-    elements.userAvatar.textContent = name.trim().charAt(0).toUpperCase() || "P";
     elements.projectDescription.textContent = project.description || "A local Trace workspace.";
     elements.projectCreatedAt.textContent = `Created ${formatDate(project.createdAt, { dateStyle: "medium" })}`;
-    elements.footerProjectId.textContent = `Project ${project.id}`;
+    elements.globalProjectSelector.value = String(project.id);
 }
 
 function renderFiles() {
     elements.fileList.replaceChildren();
     elements.fileCount.textContent = String(state.files.length);
     elements.statFiles.textContent = String(state.files.length);
+    const selectedFiles = [...elements.aiContextFiles.selectedOptions].map((option) => option.value);
+    elements.aiContextFiles.replaceChildren(...state.files.map((file) => {
+        const option = new Option(file.path, file.path);
+        option.selected = selectedFiles.includes(file.path);
+        return option;
+    }));
+    elements.aiContextFiles.disabled = !aiAvailable() || !state.project;
     if (state.files.length === 0) {
         elements.fileList.append(element("div", "file-tree-empty", "No files yet. Create a file to begin."));
+        renderFileContext();
         return;
     }
 
@@ -242,6 +480,25 @@ function renderFiles() {
         row.addEventListener("click", () => openFile(file.path));
         elements.fileList.append(row);
     }
+    renderFileContext();
+}
+
+function renderFileContext() {
+    elements.fileContext.replaceChildren();
+    if (!state.currentFile) {
+        elements.fileContext.append(element("p", "", "Select a file to inspect its metadata."));
+        return;
+    }
+    const file = state.files.find((item) => item.path === state.currentFile);
+    elements.fileContext.append(
+        element("strong", "file-context-path", state.currentFile),
+        element("span", "file-context-label", "Size"),
+        element("span", "file-context-value", file ? formatBytes(file.size) : "Loading…"),
+        element("span", "file-context-label", "SHA-256"),
+        element("code", "file-context-hash", file?.contentHash || "Available after refresh"),
+        element("span", "file-context-label", "Editor state"),
+        element("span", "file-context-value", elements.codeEditor.value === state.originalContent ? "Saved" : "Unsaved changes")
+    );
 }
 
 function formatBytes(bytes) {
@@ -264,6 +521,7 @@ function updateEditorState() {
         || Boolean(state.pendingMerge?.pending);
     elements.codeEditor.disabled = !hasFile || Boolean(state.pendingMerge?.pending);
     updateLineNumbers();
+    if (elements.fileContext) renderFileContext();
 }
 
 function updateLineNumbers() {
@@ -359,7 +617,30 @@ function renderCommitSelects() {
     }
     elements.compareFrom.disabled = state.commits.length === 0;
     elements.compareTo.disabled = state.commits.length === 0;
+    renderAICommitSelects();
     updateCompareButton();
+}
+
+function renderAICommitSelects() {
+    const previousReview = elements.aiReviewCommit.value;
+    const previousExplain = elements.aiExplainCommit.value;
+    const workingTree = new Option("Uncommitted working tree", "");
+    const reviewOptions = [workingTree.cloneNode(true)];
+    const explainOptions = [new Option("Select commit", "")];
+    for (const commit of state.commits) {
+        const label = `${shortId(commit.commitId)} · ${commit.message}`;
+        reviewOptions.push(new Option(label, commit.commitId));
+        explainOptions.push(new Option(label, commit.commitId));
+    }
+    elements.aiReviewCommit.replaceChildren(...reviewOptions);
+    elements.aiExplainCommit.replaceChildren(...explainOptions);
+    if (state.commits.some((commit) => commit.commitId === previousReview)) {
+        elements.aiReviewCommit.value = previousReview;
+    }
+    if (state.commits.some((commit) => commit.commitId === previousExplain)) {
+        elements.aiExplainCommit.value = previousExplain;
+    }
+    updateAIControls();
 }
 
 function updateCompareButton() {
@@ -401,14 +682,93 @@ function renderHistory() {
         }
         const count = element("div", "history-file-count", `${commit.fileCount} files`);
         const actions = element("div", "history-actions");
+        const inspect = element("button", "history-action", "Inspect");
+        inspect.type = "button";
+        inspect.addEventListener("click", () => openHistoryCommit(commit));
         const restore = element("button", "history-action restore-action", "Restore");
         restore.type = "button";
         restore.setAttribute("aria-label", `Restore commit ${shortId(commit.commitId)}`);
         restore.addEventListener("click", () => restoreCommit(commit));
-        actions.append(restore);
+        actions.append(inspect, restore);
         row.append(messageWrap, identifiers, count, actions);
         elements.historyList.append(row);
     }
+    applyHistoryFilter();
+}
+
+async function openHistoryCommit(commit) {
+    const projectId = state.project?.id;
+    if (!projectId || !commit) return;
+    elements.historyDetail.replaceChildren(element("div", "graph-details-empty", "Loading commit details…"));
+    try {
+        const detail = await apiRequest(`/api/projects/${projectId}/commits/${encodeURIComponent(commit.commitId)}`);
+        if (state.project?.id !== projectId) return;
+        const panel = elements.historyDetail;
+        panel.replaceChildren();
+        panel.append(
+            element("span", "section-kicker", "COMMIT DETAILS"),
+            element("h2", "history-detail-title", detail.message),
+            element("code", "graph-detail-id", detail.commitId),
+            element("p", "history-detail-date", `${detail.author || "Not recorded"} · ${formatDate(detail.createdAt)}`)
+        );
+        const metadata = element("dl", "graph-detail-meta");
+        for (const [label, value] of [
+            ["Snapshot", detail.snapshotHash],
+            ["Files", String(detail.files.length)],
+            ["First parent", detail.firstParentCommitId || "Root commit"],
+            ["Second parent", detail.secondParentCommitId || "—"]
+        ]) {
+            const item = element("div", "");
+            item.append(element("dt", "", label), element("dd", "", value));
+            metadata.append(item);
+        }
+        panel.append(metadata);
+        let changes = detail.files.map((file) => ({ path: file.path, changeType: "ADDED", diff: [] }));
+        if (detail.firstParentCommitId) {
+            const comparison = await apiRequest(
+                `/api/projects/${projectId}/commits/compare?${new URLSearchParams({
+                    from: detail.firstParentCommitId,
+                    to: detail.commitId
+                })}`
+            );
+            changes = comparison.files.filter((file) => file.changeType !== "UNCHANGED");
+        }
+        const heading = element("p", "section-kicker", `CHANGED FILES · ${changes.length}`);
+        const list = element("div", "history-detail-files");
+        for (const change of changes) {
+            const item = element("article", `history-detail-file ${String(change.changeType).toLowerCase()}`);
+            item.append(
+                element("div", "history-detail-file-heading", change.path),
+                element("span", "change-label", change.changeType)
+            );
+            if (change.changeType === "MODIFIED" && change.diff?.length) {
+                const diff = element("pre", "history-detail-diff");
+                diff.textContent = change.diff.slice(0, 60).join("\n");
+                item.append(diff);
+            }
+            list.append(item);
+        }
+        panel.append(heading, list);
+        const restore = element("button", "button button-secondary button-small", "Restore to workspace");
+        restore.type = "button";
+        restore.addEventListener("click", () => restoreCommit({
+            ...commit,
+            message: detail.message,
+            fileCount: detail.files.length
+        }));
+        panel.append(restore);
+    } catch (error) {
+        if (state.project?.id === projectId) {
+            elements.historyDetail.replaceChildren(element("p", "graph-status", `Unable to load commit details: ${error.message}`));
+        }
+    }
+}
+
+function applyHistoryFilter() {
+    const query = `${elements.historySearch.value} ${elements.globalSearch.value}`.trim().toLowerCase();
+    elements.historyList.querySelectorAll(".history-row").forEach((row) => {
+        row.hidden = query && !row.textContent.toLowerCase().includes(query);
+    });
 }
 
 const GRAPH_COLORS = ["#a78bfa", "#60a5fa", "#4ade80", "#fbbf24", "#fb7185", "#2dd4bf", "#c084fc"];
@@ -788,8 +1148,6 @@ async function loadProjects(preferredProjectId) {
             state.graphSelection = null;
             state.currentFile = null;
             state.originalContent = "";
-            elements.dashboard.hidden = true;
-            elements.emptyProjectState.hidden = false;
             elements.breadcrumbProject.textContent = "Select a project";
             elements.deleteProjectButton.disabled = true;
             elements.newFileButton.disabled = true;
@@ -797,6 +1155,8 @@ async function loadProjects(preferredProjectId) {
             elements.statCommits.textContent = "—";
             elements.statFiles.textContent = "—";
             renderProjectList();
+            updateAIControls();
+            navigateToView(state.currentView, false);
         }
         showGlobalError("");
     } catch (error) {
@@ -817,6 +1177,8 @@ async function selectProject(project) {
     state.originalContent = "";
     state.files = [];
     state.commits = [];
+    state.aiMergeSuggestions.clear();
+    elements.aiOutput.hidden = true;
     elements.dashboard.hidden = false;
     elements.emptyProjectState.hidden = true;
     elements.deleteProjectButton.disabled = false;
@@ -836,9 +1198,11 @@ async function selectProject(project) {
     elements.graphDetails.replaceChildren(element(
         "div", "graph-details-empty", "Select a commit node to inspect its metadata and changes."
     ));
-    elements.diffPanel.hidden = true;
+    elements.diffPanel.hidden = false;
     elements.commitFeedback.hidden = true;
     elements.commitMessage.value = "";
+    updateAIControls();
+    navigateToView(state.currentView, false);
 
     await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
 }
@@ -947,6 +1311,17 @@ function renderBranches() {
     elements.branchHeadLabel.textContent = active
         ? `${active.name} · HEAD ${shortId(active.headCommitId)}`
         : "No branch selected";
+    elements.overviewBranchName.textContent = active ? active.name : "No branch selected";
+    elements.overviewHeadId.textContent = active?.headCommitId
+        ? `HEAD ${active.headCommitId}`
+        : "HEAD has no commits";
+    elements.explorerBranchContext.replaceChildren(
+        element("strong", "file-context-path", active?.name || "No branch selected"),
+        element("span", "file-context-label", "HEAD"),
+        element("code", "file-context-hash", active?.headCommitId || "No commits yet"),
+        element("span", "file-context-label", "Branch references"),
+        element("span", "file-context-value", String(state.branches.length))
+    );
     elements.checkoutBranchButton.disabled = !active
         || elements.branchSelector.value === active.branchId
         || state.busy.has("checkout-branch");
@@ -965,6 +1340,10 @@ function renderBranches() {
         || !elements.mergeMessage.value.trim()
         || Boolean(state.pendingMerge?.pending)
         || state.busy.has("merge-branches");
+    elements.mergeNavCount.textContent = String(state.pendingMerge?.unresolvedCount || 0);
+    elements.mergeNavCount.hidden = !state.pendingMerge?.pending;
+    elements.mergeEmptyState.hidden = Boolean(state.pendingMerge?.pending);
+    renderBranchList();
 }
 
 async function loadBranches() {
@@ -1010,6 +1389,9 @@ function renderPendingConflicts() {
     const pending = state.pendingMerge;
     elements.pendingMergePanel.hidden = !pending?.pending;
     elements.pendingConflicts.replaceChildren();
+    elements.mergeNavCount.textContent = String(pending?.unresolvedCount || 0);
+    elements.mergeNavCount.hidden = !pending?.pending;
+    elements.mergeEmptyState.hidden = Boolean(pending?.pending);
     if (!pending?.pending) return;
     elements.pendingConflictCount.textContent = String(pending.unresolvedCount);
     for (const conflict of pending.conflicts || []) {
@@ -1039,6 +1421,13 @@ function renderPendingConflicts() {
         if (conflict.resolved) {
             actions.append(element("span", "merge-conflict-resolved", "Resolution saved"));
         } else {
+            const suggestionKey = `${pending.targetBranchId}:${conflict.path}`;
+            const suggestion = state.aiMergeSuggestions.get(suggestionKey);
+            const assist = element("button", "button button-secondary button-small", "Ask AI for suggestion");
+            assist.type = "button";
+            assist.disabled = !aiAvailable() || state.busy.has(`ai-merge:${suggestionKey}`);
+            assist.addEventListener("click", () => assistMergeConflict(conflict, suggestionKey, assist));
+            actions.append(assist);
             for (const [label, strategy] of [["Use source", "SOURCE"], ["Use target", "TARGET"]]) {
                 const button = element("button", "button button-secondary button-small", label);
                 button.type = "button";
@@ -1057,16 +1446,230 @@ function renderPendingConflicts() {
             manual.disabled = state.busy.has("resolve-conflict");
             manual.addEventListener("click", () => resolveConflict(conflict.path, "MANUAL", content.value));
             actions.append(content, manual);
+            if (suggestion) {
+                const suggestionPanel = element("div", "ai-merge-suggestion-panel");
+                suggestionPanel.append(
+                    element("p", "ai-output-source", suggestion.source),
+                    element("p", "ai-merge-summary", suggestion.explanation),
+                    element("p", "ai-merge-summary", `Base: ${suggestion.baseSummary}`),
+                    element("p", "ai-merge-summary", `Source: ${suggestion.sourceSummary}`),
+                    element("p", "ai-merge-summary", `Target: ${suggestion.targetSummary}`),
+                    element("pre", "ai-merge-suggestion", suggestion.proposedContent)
+                );
+                const copySuggestion = element("button", "button button-secondary button-small", "Use suggestion in editor");
+                copySuggestion.type = "button";
+                copySuggestion.addEventListener("click", () => { content.value = suggestion.proposedContent; });
+                const approveSuggestion = element("button", "button button-primary button-small", "Approve & apply");
+                approveSuggestion.type = "button";
+                approveSuggestion.disabled = state.busy.has("resolve-conflict");
+                approveSuggestion.addEventListener("click", () => {
+                    if (window.confirm(`Apply the AI-generated resolution for “${conflict.path}”? This will save it through Trace's merge-resolution workflow.`)) {
+                        resolveConflict(conflict.path, "MANUAL", suggestion.proposedContent);
+                    }
+                });
+                suggestionPanel.append(copySuggestion, approveSuggestion);
+                card.append(suggestionPanel);
+            }
         }
         card.append(actions);
         elements.pendingConflicts.append(card);
     }
 }
 
+function aiAvailable() {
+    return Boolean(state.aiStatus?.enabled && state.aiStatus?.configured);
+}
+
+function updateAIControls() {
+    const available = aiAvailable() && Boolean(state.project);
+    const status = state.aiStatus;
+    elements.aiStatus.textContent = !status
+        ? "Status unavailable"
+        : status.enabled && status.configured ? `Ready · ${status.model}`
+            : status.enabled ? "Configuration incomplete" : "Disabled";
+    elements.aiStatus.classList.toggle("is-ready", available);
+    elements.aiStatus.classList.toggle("is-unavailable", !available);
+    elements.aiCommitMessageButton.disabled = !available || state.busy.has("ai-commit-message");
+    elements.aiReviewCommit.disabled = !available || state.busy.has("ai-review");
+    elements.aiReviewButton.disabled = !available || state.busy.has("ai-review");
+    elements.aiExplainCommit.disabled = !available || !state.commits.length || state.busy.has("ai-explain");
+    elements.aiExplainButton.disabled = !available || !elements.aiExplainCommit.value || state.busy.has("ai-explain");
+    elements.aiQuestion.disabled = !available || state.busy.has("ai-ask");
+    elements.aiContextFiles.disabled = !available || state.busy.has("ai-ask");
+    elements.aiAskButton.disabled = !available || !elements.aiQuestion.value.trim() || state.busy.has("ai-ask");
+    elements.aiNavStatus.classList.toggle("is-ready", available);
+}
+
+async function loadAIStatus() {
+    try {
+        state.aiStatus = await apiRequest("/api/ai/status");
+    } catch {
+        state.aiStatus = null;
+    }
+    updateAIControls();
+    renderSettings();
+    renderPendingConflicts();
+}
+
+function renderAIOutput(title, source, content) {
+    elements.aiOutput.replaceChildren(
+        element("p", "ai-output-label", title),
+        element("p", "ai-output-source", source),
+        element("pre", "ai-output-content", content)
+    );
+    elements.aiOutput.hidden = false;
+}
+
+function renderAIError(title, message) {
+    elements.aiOutput.replaceChildren(
+        element("p", "ai-output-label", title),
+        element("p", "ai-output-source", "AI request failed"),
+        element("pre", "ai-output-content", message)
+    );
+    elements.aiOutput.hidden = false;
+}
+
+async function runAIAction(key, button, busyLabel, route, payload, renderResult) {
+    const projectId = state.project?.id;
+    if (!projectId || !aiAvailable() || state.busy.has(key)) return;
+    state.busy.add(key);
+    const originalLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = busyLabel;
+    elements.aiOutput.replaceChildren(
+        element("p", "ai-output-label", "Trace AI"),
+        element("pre", "ai-output-content", "Using project context…")
+    );
+    elements.aiOutput.hidden = false;
+    updateAIControls();
+    try {
+        const result = await apiRequest(`/api/projects/${projectId}/ai/${route}`, {
+            method: "POST",
+            body: JSON.stringify(payload)
+        });
+        if (state.project?.id === projectId) renderResult(result);
+    } catch (error) {
+        if (state.project?.id === projectId) renderAIError("Trace AI", error.message);
+    } finally {
+        state.busy.delete(key);
+        button.textContent = originalLabel;
+        updateAIControls();
+    }
+}
+
+function suggestCommitMessage() {
+    return runAIAction(
+        "ai-commit-message",
+        elements.aiCommitMessageButton,
+        "Generating…",
+        "commit-message",
+        { conventional: elements.aiConventional.checked },
+        (result) => {
+            elements.commitMessage.value = result.suggestion;
+            updateCommitButton();
+            renderAIOutput("Commit message suggestion", result.source, result.suggestion);
+        }
+    );
+}
+
+function reviewChanges() {
+    const commitId = elements.aiReviewCommit.value || null;
+    return runAIAction(
+        "ai-review",
+        elements.aiReviewButton,
+        "Reviewing…",
+        "review",
+        { commitId },
+        renderAIReview
+    );
+}
+
+function renderAIReview(result) {
+    elements.aiOutput.replaceChildren(
+        element("p", "ai-output-label", `Code review · ${result.findings.length} suggestions`),
+        element("p", "ai-output-source", `${result.source}. Suggestions are not verified static-analysis results.${result.rejectedUnverifiableFindings ? ` ${result.rejectedUnverifiableFindings} unverifiable finding(s) were omitted.` : ""}`)
+    );
+    if (!result.findings.length) {
+        elements.aiOutput.append(element("p", "ai-output-content", "No evidence-backed AI suggestions were returned."));
+    } else {
+        for (const finding of result.findings) {
+            const card = element("article", "ai-finding");
+            const heading = element("div", "ai-finding-heading");
+            const severity = element("span", `ai-finding-severity is-${finding.severity.toLowerCase()}`, finding.severity);
+            const line = finding.lineNumber ? ` · line ${finding.lineNumber}` : "";
+            heading.append(severity, element("span", "ai-finding-path", `${finding.filePath}${line}`));
+            card.append(
+                heading,
+                element("p", "", finding.explanation),
+                element("pre", "", `Evidence: ${finding.evidence}`),
+                element("p", "", `Suggested improvement: ${finding.suggestedImprovement}`)
+            );
+            elements.aiOutput.append(card);
+        }
+    }
+    elements.aiOutput.hidden = false;
+}
+
+function explainCommit() {
+    const commitId = elements.aiExplainCommit.value;
+    if (!commitId) return;
+    return runAIAction(
+        "ai-explain",
+        elements.aiExplainButton,
+        "Explaining…",
+        "explain",
+        { commitId },
+        (result) => renderAIOutput("Commit explanation", result.source, result.content)
+    );
+}
+
+function askProjectAssistant() {
+    const filePaths = [...elements.aiContextFiles.selectedOptions].map((option) => option.value);
+    return runAIAction(
+        "ai-ask",
+        elements.aiAskButton,
+        "Thinking…",
+        "ask",
+        { question: elements.aiQuestion.value.trim(), filePaths },
+        (result) => renderAIOutput("Project assistant", result.source, result.content)
+    );
+}
+
+async function assistMergeConflict(conflict, suggestionKey, button) {
+    const projectId = state.project?.id;
+    const pending = state.pendingMerge;
+    if (!projectId || !pending || !aiAvailable() || state.busy.has(`ai-merge:${suggestionKey}`)) return;
+    state.busy.add(`ai-merge:${suggestionKey}`);
+    button.disabled = true;
+    button.textContent = "Generating…";
+    const branchId = pending.targetBranchId;
+    try {
+        const suggestion = await apiRequest(`/api/projects/${projectId}/ai/merge-assist`, {
+            method: "POST",
+            body: JSON.stringify({ branchId, path: conflict.path })
+        });
+        if (state.project?.id !== projectId) return;
+        state.aiMergeSuggestions.set(suggestionKey, suggestion);
+        renderPendingConflicts();
+        renderAIOutput(
+            `Merge suggestion · ${suggestion.path}`,
+            suggestion.source,
+            suggestion.explanation
+        );
+    } catch (error) {
+        if (state.project?.id === projectId) renderAIError("Merge assistance", error.message);
+    } finally {
+        state.busy.delete(`ai-merge:${suggestionKey}`);
+        if (state.project?.id === projectId) renderPendingConflicts();
+    }
+}
+
 function setBranchFeedback(message, isError = false) {
-    elements.branchFeedback.textContent = message;
-    elements.branchFeedback.className = `inline-feedback ${isError ? "is-error" : "is-success"}`;
-    elements.branchFeedback.hidden = !message;
+    for (const feedback of [elements.branchFeedback, elements.mergeFeedback]) {
+        feedback.textContent = message;
+        feedback.className = `inline-feedback ${isError ? "is-error" : "is-success"}`;
+        feedback.hidden = !message;
+    }
 }
 
 async function createBranch(event) {
@@ -1112,8 +1715,7 @@ async function checkoutBranch() {
             { method: "POST" }
         );
         clearEditor();
-        await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
-        await loadBranches();
+        await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
         setBranchFeedback(`Checked out ${checkedOut.name}.`);
     } catch (error) {
         setBranchFeedback(error.message, true);
@@ -1196,9 +1798,10 @@ async function resolveConflict(path, strategy, content) {
             `/api/projects/${projectId}/branches/${encodeURIComponent(target.branchId)}/resolve-conflict`,
             { method: "POST", body: JSON.stringify({ path, strategy, ...(strategy === "MANUAL" ? { content } : {}) }) }
         );
+        state.aiMergeSuggestions.delete(`${target.branchId}:${path}`);
         if (result.status === "MERGED") {
             clearEditor();
-            await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
+            await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
             setBranchFeedback(`Conflict resolved; merge commit ${shortId(result.mergeCommitId)} created.`);
         } else {
             setBranchFeedback(`Saved resolution for ${path}.`);
@@ -1242,30 +1845,39 @@ async function createProject(event) {
 
 async function deleteProject() {
     const project = state.project;
-    if (!project || state.busy.has("delete-project")) return;
+    if (!project) return;
+    await deleteProjectById(project);
+}
+
+async function deleteProjectById(project) {
+    if (!project || state.busy.has(`delete-project:${project.id}`)) return;
     const confirmed = window.confirm(
         `Delete “${project.name}” and its workspace, snapshots, and history? This cannot be undone.`
     );
     if (!confirmed) return;
 
-    setBusy("delete-project", true, elements.deleteProjectButton, "Deleting…");
+    state.busy.add(`delete-project:${project.id}`);
+    if (state.project?.id === project.id) setBusy("delete-project", true, elements.deleteProjectButton, "Deleting…");
     try {
         await apiRequest(`/api/projects/${project.id}`, { method: "DELETE" });
-        state.project = null;
-        state.currentFile = null;
-        state.originalContent = "";
-        state.files = [];
-        state.commits = [];
-        elements.codeEditor.value = "";
-        elements.editorPath.textContent = "No file selected";
-        updateEditorState();
+        if (state.project?.id === project.id) {
+            state.project = null;
+            state.currentFile = null;
+            state.originalContent = "";
+            state.files = [];
+            state.commits = [];
+            elements.codeEditor.value = "";
+            elements.editorPath.textContent = "No file selected";
+            updateEditorState();
+        }
         await loadProjects();
         showToast(`Project “${project.name}” deleted`);
     } catch (error) {
         showToast(`Unable to delete project: ${error.message}`, "error");
     } finally {
-        if (state.project) setBusy("delete-project", false, elements.deleteProjectButton);
-        else elements.deleteProjectButton.disabled = true;
+        state.busy.delete(`delete-project:${project.id}`);
+        if (state.project?.id === project.id) setBusy("delete-project", false, elements.deleteProjectButton);
+        else elements.deleteProjectButton.disabled = !state.project;
     }
 }
 
@@ -1388,7 +2000,7 @@ async function createCommit() {
         elements.commitFeedback.textContent = `Saved checkpoint ${shortId(commit.commitId)} · ${commit.files.length} files`;
         elements.commitFeedback.className = "inline-feedback is-success";
         elements.commitFeedback.hidden = false;
-        await Promise.all([loadFiles(), loadCommits(), loadGraph()]);
+        await Promise.all([loadFiles(), loadCommits(), loadBranches(), loadGraph()]);
         showToast(`Commit created: ${commit.message}`);
     } catch (error) {
         elements.commitFeedback.textContent = error.message;
@@ -1508,6 +2120,7 @@ function renderComparison(comparison) {
 
 function registerEvents() {
     document.querySelector("#new-project-button").addEventListener("click", openProjectDialog);
+    document.querySelector("#projects-create-button").addEventListener("click", openProjectDialog);
     document.querySelector("#empty-create-project-button").addEventListener("click", openProjectDialog);
     elements.deleteProjectButton.addEventListener("click", deleteProject);
     elements.newFileButton.addEventListener("click", openFileDialog);
@@ -1517,6 +2130,60 @@ function registerEvents() {
     elements.deleteFileButton.addEventListener("click", deleteFile);
     elements.commitButton.addEventListener("click", createCommit);
     elements.commitMessage.addEventListener("input", updateCommitButton);
+    elements.aiCommitMessageButton.addEventListener("click", suggestCommitMessage);
+    elements.aiReviewButton.addEventListener("click", reviewChanges);
+    elements.aiExplainButton.addEventListener("click", explainCommit);
+    elements.aiAskButton.addEventListener("click", askProjectAssistant);
+    elements.aiExplainCommit.addEventListener("change", updateAIControls);
+    elements.aiQuestion.addEventListener("input", updateAIControls);
+    document.querySelectorAll(".nav-item[data-view]").forEach((button) => {
+        button.addEventListener("click", () => navigateToView(button.dataset.view));
+    });
+    document.querySelectorAll("[data-nav-view]").forEach((link) => {
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            navigateToView(link.dataset.navView);
+        });
+    });
+    document.querySelectorAll("[data-go-view]").forEach((button) => {
+        button.addEventListener("click", () => navigateToView(button.dataset.goView));
+    });
+    document.querySelectorAll("[data-ai-tab]").forEach((button) => {
+        button.addEventListener("click", () => setAITool(button.dataset.aiTab));
+    });
+    elements.globalProjectSelector.addEventListener("change", () => {
+        const project = state.projects.find((item) => String(item.id) === elements.globalProjectSelector.value);
+        if (project) selectProject(project);
+    });
+    elements.projectSearch.addEventListener("input", renderProjectCards);
+    elements.historySearch.addEventListener("input", applyHistoryFilter);
+    elements.globalSearch.addEventListener("input", applyGlobalSearch);
+    elements.globalSearch.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            elements.globalSearch.value = "";
+            applyGlobalSearch();
+            elements.globalSearch.blur();
+        }
+    });
+    elements.sidebarToggle.addEventListener("click", () => {
+        if (window.innerWidth <= 760) {
+            elements.appShell.classList.toggle("mobile-nav-open");
+        } else {
+            elements.appShell.classList.toggle("sidebar-collapsed");
+            state.sidebarCollapsed = elements.appShell.classList.contains("sidebar-collapsed");
+            elements.sidebarToggle.setAttribute("aria-label", state.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar");
+            localStorage.setItem("trace.sidebarCollapsed", String(state.sidebarCollapsed));
+        }
+    });
+    elements.userAvatar.addEventListener("click", () => navigateToView("settings"));
+    document.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+            event.preventDefault();
+            elements.globalSearch.focus();
+            elements.globalSearch.select();
+        }
+        if (event.key === "Escape") elements.appShell.classList.remove("mobile-nav-open");
+    });
     elements.createBranchForm.addEventListener("submit", createBranch);
     elements.branchSelector.addEventListener("change", renderBranches);
     elements.checkoutBranchButton.addEventListener("click", checkoutBranch);
@@ -1568,8 +2235,16 @@ function registerEvents() {
 
 async function startDashboard() {
     registerEvents();
+    const requestedView = new URLSearchParams(window.location.search).get("view");
+    if (VIEW_LABELS[requestedView]) state.currentView = requestedView;
+    state.sidebarCollapsed = localStorage.getItem("trace.sidebarCollapsed") === "true";
+    elements.appShell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    elements.sidebarToggle.setAttribute("aria-label", state.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar");
+    navigateToView(state.currentView, false);
     updateCommitButton();
+    updateAIControls();
     await checkHealth();
+    await loadAIStatus();
     await loadProjects();
 }
 

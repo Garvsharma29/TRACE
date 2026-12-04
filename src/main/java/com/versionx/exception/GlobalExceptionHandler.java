@@ -77,6 +77,31 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.INTERNAL_SERVER_ERROR, exception.getMessage(), request);
     }
 
+    @ExceptionHandler(AIUnavailableException.class)
+    public ResponseEntity<ApiErrorResponse> handleAIUnavailable(
+            AIUnavailableException exception,
+            HttpServletRequest request
+    ) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(AIContextTooLargeException.class)
+    public ResponseEntity<ApiErrorResponse> handleAIContextTooLarge(
+            AIContextTooLargeException exception,
+            HttpServletRequest request
+    ) {
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(AIProviderException.class)
+    public ResponseEntity<ApiErrorResponse> handleAIProviderFailure(
+            AIProviderException exception,
+            HttpServletRequest request
+    ) {
+        LOGGER.warn("AI assistance failed for request {}: {}", request.getRequestURI(), exception.getMessage());
+        return error(HttpStatus.BAD_GATEWAY, exception.getMessage(), request);
+    }
+
     @ExceptionHandler(DuplicateProjectNameException.class)
     public ResponseEntity<ApiErrorResponse> handleDuplicateProject(
             DuplicateProjectNameException exception,

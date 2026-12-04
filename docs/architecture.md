@@ -2,6 +2,8 @@
 
 Trace is a local-first, single-application version-control tool. Its backend is a Spring Boot REST application, metadata is stored in H2 through Spring Data JPA, and project workspaces and immutable snapshot contents are stored on the local filesystem. The browser dashboard is served from Spring Boot's static resources.
 
+The application binds to `127.0.0.1` by default because its project APIs are unauthenticated and can modify local files. Operators should not expose it on another interface without external access controls.
+
 ## System architecture
 
 ```text
@@ -15,9 +17,12 @@ Services (com.versionx.service)
   ├── project and workspace operations
   ├── commit and graph operations
   ├── branch and merge operations
+  ├── optional AI context/orchestration and OpenAI-compatible provider
   └── filesystem snapshot operations
         ├── Spring Data JPA repositories → H2 metadata
         └── Workspace/snapshot storage → local filesystem
+
+When AI is enabled, the orchestration service also sends bounded context to the operator-configured chat-completions endpoint. That outbound provider is optional and is not part of the version-control data path.
 ```
 
 The application entry point explicitly scans the `com.versionx` package tree, which is retained as the existing Java namespace. Controllers accept and return DTOs rather than exposing JPA entities. Services coordinate validation, persistence, filesystem operations, and project-scoped operation locking. `GlobalExceptionHandler` maps known validation, not-found, conflict, and storage exceptions to structured API errors.
@@ -27,10 +32,11 @@ The application entry point explicitly scans the `com.versionx` package tree, wh
 | Package | Responsibility |
 |---|---|
 | `com.versionx.controller` | REST routes for health, projects, files, commits, branches, merges, and conflicts |
+| `com.versionx.config` | Trace settings and optional AI provider configuration |
 | `com.versionx.dto` | Validated request records and API response records |
 | `com.versionx.entity` | JPA entities for projects, branches, commits, snapshot manifests, and pending merge state |
 | `com.versionx.repository` | Spring Data JPA data access |
-| `com.versionx.service` | Business logic, commit graph traversal, merge logic, workspace and snapshot storage |
+| `com.versionx.service` | Business logic, commit graph traversal, merge logic, workspace/snapshot storage, AI context building and provider orchestration |
 | `com.versionx.exception` | Domain exceptions and consistent API error handling |
 | `com.versionx.util` | Relative path validation and SHA-256 helpers |
 | `src/main/resources/static` | Served dashboard assets |
@@ -46,6 +52,26 @@ The commit graph endpoint (`GET /api/projects/{projectId}/commits/graph`) combin
 3. Services enforce project and resource scope and call repositories or storage services.
 4. Repository changes are persisted to H2; filesystem operations are performed under the project operation lock on state-changing paths.
 5. Controllers serialize DTO responses. Known errors are mapped to structured JSON by `GlobalExceptionHandler`.
+
+## Optional AI request lifecycle
+
+AI support is disabled by default (`TRACE_AI_ENABLED=false`). Core project, file, commit, branch, checkout, and merge operations do not depend on AI provider availability. When enabled with a base URL, key, and model, `/api/ai/status` reports readiness without returning credentials.
+
+1. The dashboard submits an explicit AI action to `AIController`. AI actions are never part of ordinary commit or merge requests.
+2. `AIOrchestrationService` checks the enabled/configured state, then requests scoped context from `AIContextBuilder`.
+3. The context builder reads only the selected project's workspace, commit/branch metadata, immutable snapshot manifests, real comparisons, or persisted pending-conflict data through existing Trace services. Project file paths are normalized and file-count, per-file, and total context limits are applied.
+4. The orchestration service sends the bounded prompt through `AIProvider`; `OpenAICompatibleProvider` makes one timed chat-completions request to the configured endpoint. The API key is server-side only. Prompts are not logged.
+5. `AIResponseValidator` rejects malformed outputs and filters review findings unless the cited path, source excerpt, and optional 1-based line can be checked against the exact source sent to the model. This does not turn model output into verified static analysis.
+6. Usage totals are held in memory for the current process. Provider failures return a structured API error and do not affect version-control data.
+
+### AI action safety
+
+- Commit-message generation only returns an editable suggestion; it never creates a commit.
+- Review results are labeled as AI-generated and are not represented as scanner findings.
+- Commit explanations use recorded metadata and actual parent comparisons.
+- Merge assistance is limited to a real unresolved UTF-8 text conflict. Proposed content is displayed as a suggestion. The dashboard requires explicit user approval before submitting it through the existing `resolve-conflict` API; the provider never writes workspace or snapshot files.
+- The project assistant includes project structure and commit metadata, plus only the source files selected by the user.
+- The operator is responsible for configuring a provider and deciding whether sending the bounded repository context to that service is acceptable. Trace has no built-in provider credentials or retention controls.
 
 ## Commit creation lifecycle
 
