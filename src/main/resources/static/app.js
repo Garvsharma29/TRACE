@@ -40,7 +40,6 @@ const elements = {
     projectName: document.querySelector("#project-name"),
     projectDescription: document.querySelector("#project-description"),
     projectAvatar: document.querySelector("#project-avatar"),
-    userAvatar: document.querySelector("#user-avatar"),
     projectCreatedAt: document.querySelector("#project-created-at"),
     healthIndicator: document.querySelector("#health-indicator"),
     healthLabel: document.querySelector("#health-label"),
@@ -130,18 +129,19 @@ const elements = {
     fileForm: document.querySelector("#file-form"),
     fileFormError: document.querySelector("#file-form-error"),
     createFileSubmit: document.querySelector("#create-file-submit"),
-    deleteProjectButton: document.querySelector("#delete-project-button")
+    deleteProjectButton: document.querySelector("#delete-project-button"),
 };
 
 async function apiRequest(path, options = {}) {
+    const headers = {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...options.headers
+    };
     let response;
     try {
         response = await fetch(path, {
             ...options,
-            headers: {
-                ...(options.body ? { "Content-Type": "application/json" } : {}),
-                ...options.headers
-            }
+            headers
         });
     } catch (error) {
         throw new Error("Cannot reach Trace. Check that the Spring Boot application is running.");
@@ -2175,7 +2175,6 @@ function registerEvents() {
             localStorage.setItem("trace.sidebarCollapsed", String(state.sidebarCollapsed));
         }
     });
-    elements.userAvatar.addEventListener("click", () => navigateToView("settings"));
     document.addEventListener("keydown", (event) => {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
             event.preventDefault();
@@ -2248,4 +2247,6 @@ async function startDashboard() {
     await loadProjects();
 }
 
-startDashboard();
+startDashboard().catch((error) => {
+    showToast(error.message || "Unable to initialize Trace.", "error");
+});

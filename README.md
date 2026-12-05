@@ -14,6 +14,8 @@ Small projects often need a straightforward way to preserve working versions and
 
 Trace is intended as a learning and local-development tool, not a hosted collaboration platform or a replacement for mature distributed version-control tools.
 
+> **Local-only:** Trace has no authentication or authorization. Anyone who can access the running application can read and modify its projects, files, history, and APIs. It is hard-bound to loopback and must not be exposed through a network interface, reverse proxy, tunnel, or public deployment.
+
 ## Features
 
 - Create, list, update, and delete projects.
@@ -159,7 +161,7 @@ There is no merge-abort endpoint. Pending conflicts must be resolved before anot
 
 ## API
 
-All API routes use JSON unless noted otherwise. `{projectId}`, `{branchId}`, and `{commitId}` are path parameters. Error responses include `timestamp`, `status`, `error`, `message`, and `path`.
+All API routes use JSON unless noted otherwise. `{projectId}`, `{branchId}`, and `{commitId}` are path parameters. Application error responses include `timestamp`, `status`, `error`, `message`, and `path`. Every API is unauthenticated and is intended for use only through the loopback-bound local application.
 
 ### Health and projects
 
@@ -321,7 +323,7 @@ From the project directory in PowerShell:
 .\mvnw.cmd spring-boot:run
 ```
 
-Then open `http://localhost:8080/`. Check the health route at `http://localhost:8080/api/health`. By default, Trace binds to `127.0.0.1` so its unauthenticated local project APIs are not exposed to other network interfaces.
+Open `http://127.0.0.1:8080/`; the dashboard loads directly without an account. Check the health route at `http://127.0.0.1:8080/api/health`. Bootstrap username/password variables are not used. Trace binds to loopback even if a server address override is supplied; it is not suitable for network or public deployment.
 
 The default configuration stores persistent H2 data under `./data/`, workspace files under `./workspace/projects/`, and immutable snapshots under `./storage/`. These runtime directories are excluded from Git. Configure alternate locations before starting:
 
@@ -332,9 +334,9 @@ $env:TRACE_SNAPSHOT_ROOT = ".\storage"
 .\mvnw.cmd spring-boot:run
 ```
 
-H2 console access is disabled by default. It can be enabled for local development with `$env:TRACE_H2_CONSOLE_ENABLED = "true"`; do not expose the console on an untrusted network. Do not change `server.address` to a non-loopback interface unless you have put suitable network access controls in place: Trace has no authentication.
+H2 console access is disabled by default. It can be enabled for local development with `$env:TRACE_H2_CONSOLE_ENABLED = "true"`. Keep it disabled unless you specifically need local development access; the application is unauthenticated.
 
-The `TRACE_*` variables are preferred. Existing `VERSIONX_*` variables and `versionx.*` storage property keys remain accepted for compatibility. The default database filename remains `versionx-db` so an existing local database continues to be used without moving or modifying it.
+The `TRACE_*` variables are preferred. Existing `VERSIONX_*` variables and `versionx.*` storage property keys remain accepted for compatibility. The default database remains `./data/versionx-db`, and the default workspace/snapshot directories remain unchanged. Existing project and history data are reused; Trace does not reset or recreate the database. Legacy account tables and project ownership columns, if present, are left unused rather than migrated or deleted.
 
 ### Run verification
 
@@ -362,7 +364,8 @@ No screenshots are included yet. Add genuine captures of the running application
 
 ## Known limitations
 
-- Trace is local-first and has no authentication, remote hosting, or multi-user collaboration layer. The default loopback bind limits network exposure but is not a substitute for authentication if the bind address is changed.
+- Trace has no login, user accounts, owner scoping, sessions, or CSRF protection. Anyone who can access the server can access and modify all project data. The embedded server is hard-bound to loopback; do not place it behind a network proxy or expose it to other devices.
+- Trace is local-first and does not provide remote hosting or real-time multi-user collaboration.
 - Project operation locking is process-local and does not coordinate multiple application instances.
 - Merge matching is path-based; rename detection is not implemented.
 - Three-way text merge is line-oriented and conservative, with an LCS matrix limit of one million cells; some large or ambiguous changes are reported as conflicts.

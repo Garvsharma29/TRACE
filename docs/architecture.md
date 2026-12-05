@@ -2,7 +2,7 @@
 
 Trace is a local-first, single-application version-control tool. Its backend is a Spring Boot REST application, metadata is stored in H2 through Spring Data JPA, and project workspaces and immutable snapshot contents are stored on the local filesystem. The browser dashboard is served from Spring Boot's static resources.
 
-The application binds to `127.0.0.1` by default because its project APIs are unauthenticated and can modify local files. Operators should not expose it on another interface without external access controls.
+The application has no authentication or authorization, so it is hard-bound to `127.0.0.1` and is strictly for local use. Do not expose it through another interface, proxy, tunnel, or public deployment. Any person or process able to access the local server can read and modify all project data.
 
 ## System architecture
 

@@ -84,7 +84,6 @@
                     <kbd>Ctrl K</kbd>
                 </label>
                 <span class="local-badge"><span></span><span id="topbar-api-label">Local</span></span>
-                <button id="user-avatar" class="user-avatar" type="button" aria-label="Open settings" title="Settings">T</button>
             </div>
         </header>
 
@@ -260,6 +259,7 @@
                     <div class="settings-grid">
                         <article class="panel settings-card"><div class="panel-heading"><div><span class="section-kicker">AI PROVIDER</span><h2>Connection status</h2></div></div><div class="settings-content"><div class="settings-row"><span>Availability</span><strong id="settings-ai-state">Checking…</strong></div><div class="settings-row"><span>Provider type</span><strong id="settings-ai-provider">OpenAI-compatible</strong></div><div class="settings-row"><span>Model</span><strong id="settings-ai-model">Not configured</strong></div><div class="settings-row"><span>API key</span><strong>Never displayed</strong></div><p class="settings-note">Configure TRACE_AI_ENABLED, TRACE_AI_BASE_URL, TRACE_AI_API_KEY, TRACE_AI_MODEL, and TRACE_AI_TIMEOUT_SECONDS in the server environment. Restart Trace to apply changes. Keys are not stored or displayed in this dashboard.</p></div></article>
                         <article class="panel settings-card"><div class="panel-heading"><div><span class="section-kicker">GENERAL</span><h2>Local workspace</h2></div></div><div class="settings-content"><div class="settings-row"><span>Backend</span><strong id="settings-api-state">Checking…</strong></div><div class="settings-row"><span>Storage mode</span><strong>Local filesystem</strong></div><div class="settings-row"><span>Version control engine</span><strong>Trace custom engine</strong></div><p class="settings-note">Project, branch, commit and merge operations are available independently of AI configuration.</p></div></article>
+                        <article class="panel settings-card"><div class="panel-heading"><div><span class="section-kicker">LOCAL ACCESS</span><h2>Local-only mode</h2></div></div><div class="settings-content"><p class="settings-note">Trace has no login or access control. Anyone who can access this computer can access its projects, files, APIs, and settings. The server is restricted to loopback; do not expose it to a network, proxy, tunnel, or public internet.</p></div></article>
                     </div>
                 </section>
 

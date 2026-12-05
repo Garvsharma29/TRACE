@@ -67,7 +67,7 @@ public class ProjectService {
 
     @Transactional(readOnly = true)
     public List<ProjectResponse> findAll() {
-        return projectRepository.findAll().stream()
+        return projectRepository.findAllByOrderByCreatedAtDesc().stream()
                 .map(ProjectResponse::from)
                 .toList();
     }

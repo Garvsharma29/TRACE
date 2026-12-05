@@ -48,6 +48,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -131,7 +132,27 @@ class TraceApplicationTests {
     }
 
     @Test
+    void dashboardAndApisAreAvailableWithoutAuthentication() throws Exception {
+        mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(forwardedUrl("index.html"));
+        mockMvc.perform(get("/api/projects"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/ai/status"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/projects")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Local project\",\"description\":\"created without an account\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(get("/login.html"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/auth/csrf"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void aiIsDisabledByDefaultWithoutAffectingCoreEndpoints() throws Exception {
+        String projectId = createProject("AI disabled checks");
         mockMvc.perform(get("/api/ai/status"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
@@ -141,7 +162,7 @@ class TraceApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
 
-        mockMvc.perform(post("/api/projects/999/ai/commit-message")
+        mockMvc.perform(post("/api/projects/{projectId}/ai/commit-message", projectId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"conventional":true}
@@ -271,6 +292,14 @@ class TraceApplicationTests {
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("/app.js"));
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("AI Workspace"));
         org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("Contextual suggestions grounded in project data"));
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().contains("id=\"app-shell\""));
+
+        ResponseEntity<String> index = testRestTemplate.getForEntity(
+                "http://localhost:" + port + "/index.html",
+                String.class
+        );
+        org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.OK, index.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertTrue(index.getBody().contains("id=\"app-shell\""));
 
         ResponseEntity<String> script = testRestTemplate.getForEntity(
                 "http://localhost:" + port + "/app.js",
@@ -285,6 +314,20 @@ class TraceApplicationTests {
         );
         org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.OK, styles.getStatusCode());
         org.junit.jupiter.api.Assertions.assertTrue(styles.getBody().contains("--purple"));
+
+        ResponseEntity<String> unknownPage = testRestTemplate.getForEntity(
+                "http://localhost:" + port + "/not-a-trace-route",
+                String.class
+        );
+        org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.NOT_FOUND, unknownPage.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertFalse(unknownPage.getBody().contains("id=\"app-shell\""));
+
+        ResponseEntity<String> unknownApi = testRestTemplate.getForEntity(
+                "http://localhost:" + port + "/api/not-a-trace-route",
+                String.class
+        );
+        org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.NOT_FOUND, unknownApi.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertFalse(unknownApi.getBody().contains("id=\"app-shell\""));
     }
 
     @Test
@@ -350,27 +393,26 @@ class TraceApplicationTests {
         int commitCount = 4;
         ExecutorService executor = Executors.newFixedThreadPool(commitCount);
         try {
-            List<java.util.concurrent.Future<ResponseEntity<String>>> responses =
+            List<java.util.concurrent.Future<String>> responses =
                     java.util.stream.IntStream.range(0, commitCount)
                             .mapToObj(index -> executor.submit(() -> {
-                                HttpHeaders headers = new HttpHeaders();
-                                headers.setContentType(MediaType.APPLICATION_JSON);
-                                String body = objectMapper.writeValueAsString(
-                                        new CommitRequest("Concurrent commit " + index, null)
-                                );
-                                return testRestTemplate.postForEntity(
-                                        "http://localhost:" + port + "/api/projects/" + projectId + "/commits",
-                                        new HttpEntity<>(body, headers),
-                                        String.class
-                                );
+                                String body = objectMapper.writeValueAsString(new CommitRequest(
+                                        "Concurrent commit " + index, null
+                                ));
+                                return mockMvc.perform(post("/api/projects/{projectId}/commits", projectId)
+                                                .contentType(MediaType.APPLICATION_JSON)
+                                                .content(body))
+                                        .andReturn()
+                                        .getResponse()
+                                        .getContentAsString();
                             }))
                             .toList();
 
             var commitIds = new HashSet<String>();
             for (var responseFuture : responses) {
-                ResponseEntity<String> response = responseFuture.get(20, TimeUnit.SECONDS);
-                org.junit.jupiter.api.Assertions.assertEquals(HttpStatus.CREATED, response.getStatusCode());
-                commitIds.add(objectMapper.readTree(response.getBody()).get("commitId").asText());
+                String body = responseFuture.get(20, TimeUnit.SECONDS);
+                JsonNode response = objectMapper.readTree(body);
+                commitIds.add(response.get("commitId").asText());
             }
             org.junit.jupiter.api.Assertions.assertEquals(commitCount, commitIds.size());
             mockMvc.perform(get("/api/projects/{projectId}/commits", projectId))

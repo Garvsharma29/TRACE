@@ -42,5 +42,5 @@ All runtime checks used disposable project data, a dedicated H2 database under `
 | LIMIT-02 | Live Groq/OpenAI-compatible provider call | Not run: AI was disabled and provider credentials/configuration were not present. No credentials were requested or exposed. |
 | LIMIT-03 | Symlink attacks and filesystem fault injection | Not directly fault-injected. Path protections and cleanup/rollback code were inspected, but this is not equivalent to executing those failure scenarios. |
 | LIMIT-04 | Every frontend interaction and every endpoint in every error condition | The automated suite, browser workflows, and code review cover the principal flows, but this audit did not execute an exhaustive combinatorial matrix of all UI and API error states. |
-| LIMIT-05 | Exposure after binding to a non-loopback interface | Not exercised. There is no application authentication; overriding the loopback bind may expose APIs and requires external access controls. |
+| LIMIT-05 | Access through a network proxy or tunnel | Not exercised. The embedded server is hard-bound to loopback, but a separately configured proxy or tunnel could expose the unauthenticated APIs and is unsupported. |
 

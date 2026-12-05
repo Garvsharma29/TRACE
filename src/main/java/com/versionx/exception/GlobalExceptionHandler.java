@@ -132,6 +132,11 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "Request body is missing or malformed", request);
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidValue(HttpServletRequest request) {
+        return error(HttpStatus.BAD_REQUEST, "Request contains an invalid value", request);
+    }
+
     private ResponseEntity<ApiErrorResponse> error(
             HttpStatus status,
             String message,

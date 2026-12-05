@@ -28,9 +28,9 @@ The audit reviewed Maven and runtime/test configuration; controllers, services, 
 
 ### Network exposure
 
-The application initially bound its HTTP server to all interfaces in the tested environment. Since the API has no authentication and can mutate local project data, this was an exposure risk when the host is reachable from a network. The default was changed to `server.address=127.0.0.1` in `src/main/resources/application.properties`, and the default listener was verified on loopback.
+The application has no authentication and can mutate local project data. The embedded web server is hard-bound to `127.0.0.1`, including when a server-address override is supplied, so direct remote connections are not supported.
 
-README and architecture documentation now state that changing the bind to a non-loopback interface requires external access controls. This does not add authentication; deployments that override the bind remain responsible for protecting access.
+README and architecture documentation state that Trace is strictly local-only. A proxy or tunnel can still expose the unauthenticated service, so these configurations are unsupported.
 
 ### Regression coverage
 
@@ -68,7 +68,7 @@ Detailed test cases and execution limitations are recorded in [TRACE-TEST-CASES.
 - **Live AI provider:** no real Groq or other provider call was made because AI was disabled and credentials/configuration were absent. Provider unit tests use mocks and are not evidence of provider availability.
 - **Filesystem attack/failure scenarios:** symlink attacks and injected filesystem or transaction failures were not directly fault-injected. Code paths were inspected, but not exhaustively exercised.
 - **Full interaction matrix:** principal workflows were tested, but not every frontend control, API error combination, or supported browser/device combination.
-- **Network deployment:** the default is loopback-only. The application does not implement authentication; overriding the address to expose it to other hosts requires external access controls.
+- **Network deployment:** unsupported. Trace does not implement authentication; do not expose it to other hosts or place it behind a network proxy or tunnel.
 
 ## Files changed or created in this QA work
 

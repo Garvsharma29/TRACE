@@ -143,7 +143,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .topbar-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 20px; }
 .local-badge { display: flex; align-items: center; gap: 7px; color: #a2a7b2; font-size: 11px; }
 .local-badge span { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-.user-avatar { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #383342; border-radius: 50%; color: #d2c4ff; background: #25202f; font-family: "Space Grotesk", sans-serif; font-size: 11px; font-weight: 700; }
 
 .dashboard { width: min(100%, 1480px); margin: 0 auto; padding: 31px clamp(20px, 3.4vw, 46px) 20px; animation: fade-up .28s ease both; }
 .project-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 23px; }
@@ -513,7 +512,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     .local-badge { font-size: 0; }
     .local-badge span { width: 7px; height: 7px; }
     .text-button { font-size: 9px; }
-    .user-avatar { width: 26px; height: 26px; }
     .dashboard { padding: 21px 13px 16px; }
     .project-heading { align-items: flex-start; margin-bottom: 16px; }
     .project-heading-main { gap: 10px; }
@@ -607,7 +605,6 @@ body { background: var(--bg); }
 .global-search-wrap kbd { flex: 0 0 auto; border: 1px solid #363943; border-radius: 3px; padding: 2px 4px; color: #737986; background: #202229; font: 8px var(--mono); }
 .search-icon { font-size: 14px; }
 .local-badge { gap: 5px; font-size: 9px; white-space: nowrap; }
-.user-avatar { width: 27px; height: 27px; border: 1px solid #3a3d47; border-radius: 6px; color: #c9cbd3; background: #202229; cursor: pointer; }
 .main-viewport { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-color: #363943 #14161b; }
 .dashboard { width: 100%; min-height: 100%; margin: 0; padding: 24px 28px 42px; animation: none; }
 .standalone-view { min-height: 100%; padding: 24px 28px 42px; }
@@ -829,7 +826,6 @@ body { background: var(--bg); }
 @media (max-width: 480px) {
     .topbar-actions { gap: 5px; }
     .global-project-wrap select { max-width: 105px; font-size: 8px; }
-    .user-avatar { width: 24px; height: 24px; }
     .overview-heading-actions { align-items: flex-end; flex-direction: column; gap: 5px; }
     .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .stat-card { min-height: 68px; padding: 8px; }
